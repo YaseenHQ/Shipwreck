@@ -82,11 +82,12 @@ export const ElicitationCard = memo(function ElicitationCard({
   entry: Extract<ChatEntry, { kind: "elicitation" }>;
 }): React.JSX.Element {
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const host = useMemo(() => {
+  const { host, web } = useMemo(() => {
     try {
-      return entry.url ? new URL(entry.url).host : "";
+      const u = new URL(entry.url ?? "");
+      return { host: u.host, web: u.protocol === "https:" || u.protocol === "http:" };
     } catch {
-      return "";
+      return { host: "", web: false };
     }
   }, [entry.url]);
   const pending = entry.state === "pending";
@@ -101,7 +102,7 @@ export const ElicitationCard = memo(function ElicitationCard({
   };
 
   const openUrl = () => {
-    if (entry.url) {
+    if (entry.url && web) {
       post({ type: "openExternal", url: entry.url });
       respond("accept");
     }
@@ -145,9 +146,11 @@ export const ElicitationCard = memo(function ElicitationCard({
       {pending ? (
         <div className="panel-actions">
           {entry.mode === "url" ? (
-            <button className="btn primary small" onClick={openUrl}>
-              Open in browser
-            </button>
+            web && (
+              <button className="btn primary small" onClick={openUrl}>
+                Open in browser
+              </button>
+            )
           ) : (
             <button className="btn primary small" onClick={() => respond("accept")}>
               Submit

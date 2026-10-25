@@ -2,7 +2,7 @@ import * as vscode from "vscode";
 import { ChildProcess } from "child_process";
 import { Readable, Writable } from "stream";
 import * as acp from "@agentclientprotocol/sdk";
-import { spawnProcess, killProcessTree } from "./process";
+import { killProcessTree, resolveCommand, spawnProcess } from "./process";
 import { TerminalManager } from "./terminalManager";
 import { readTextFile, writeTextFile } from "./clientFs";
 import { LaunchSpec } from "../installer";
@@ -111,7 +111,7 @@ export class AgentConnection implements vscode.Disposable {
     const epoch = ++this.epoch;
     this.stderrBuf = "";
 
-    const proc = spawnProcess(spec.command, spec.args, {
+    const proc = spawnProcess(resolveCommand(spec.command, spec.env), spec.args, {
       cwd,
       env: spec.env as NodeJS.ProcessEnv | undefined,
     });

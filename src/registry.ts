@@ -51,13 +51,11 @@ export function platformKey(): string {
 export class RegistryService {
   private doc: RegistryDocument | undefined;
   private readonly cacheFile: vscode.Uri;
-  private readonly iconDir: vscode.Uri;
   private readonly onDidChangeEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.onDidChangeEmitter.event;
 
   constructor(private readonly context: vscode.ExtensionContext) {
     this.cacheFile = vscode.Uri.joinPath(context.globalStorageUri, "registry-cache.json");
-    this.iconDir = vscode.Uri.joinPath(context.globalStorageUri, "icons");
   }
 
   private get url(): string {
@@ -129,26 +127,5 @@ export class RegistryService {
     if (d.kind === "npx") return "node";
     if (d.kind === "uvx") return "uv";
     return null;
-  }
-
-  /** Download (once) the agent's SVG icon into the icon cache, for tree view use. */
-  async iconPath(agent: RegistryAgent): Promise<string | undefined> {
-    if (!agent.icon) return undefined;
-    const file = vscode.Uri.joinPath(this.iconDir, `${agent.id}.svg`);
-    try {
-      await vscode.workspace.fs.stat(file);
-      return file.fsPath;
-    } catch {
-      try {
-        const res = await fetch(agent.icon);
-        if (!res.ok) return undefined;
-        const buf = Buffer.from(await res.arrayBuffer());
-        await vscode.workspace.fs.createDirectory(this.iconDir);
-        await vscode.workspace.fs.writeFile(file, buf);
-        return file.fsPath;
-      } catch {
-        return undefined;
-      }
-    }
   }
 }

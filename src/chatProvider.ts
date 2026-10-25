@@ -6,6 +6,7 @@ import * as acp from "@agentclientprotocol/sdk";
 import { AgentConnection, ClientDelegate, PermissionRequest } from "./acp/connection";
 import { InsertedPromptFailed } from "./acp/v2/adapter";
 import { AgentPool, PooledConnection } from "./acp/pool";
+import { findOnPath } from "./acp/process";
 import { TerminalManager } from "./acp/terminalManager";
 import { disposeTiming, logTiming, Stopwatch } from "./timing";
 import { Installer } from "./installer";
@@ -85,6 +86,20 @@ function workspaceCwd(): string {
 
 function workspaceRoots(): string[] {
   return (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+}
+
+function isWebUrl(url: string): boolean {
+  try {
+    const { protocol } = new URL(url);
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+function singleLineTruncated(text: string, max: number): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
 interface GitRepoState {
@@ -2540,7 +2555,18 @@ export class ChatController implements ClientDelegate, vscode.Disposable {
     // No chat view visible — surface the request as a native notification so
     // background runs can still be approved. "Show" opens the chat card.
     if (!this.chatVisible) {
-      const title = `${this.agentDisplayName()}: ${params.toolCall.title ?? "permission request"}`;
+      const owner = this.background.get(params.sessionId)?.session.agentId;
+      const raw = (params.toolCall.rawInput as { command?: unknown } | null | undefined)?.command;
+      const command =
+        params.command ??
+        (typeof raw === "string" ? raw : Array.isArray(raw) && raw.every((a) => typeof a === "string") ? raw.join(" ") : undefined);
+      const title = [
+        `${this.agentDisplayName(owner)}: ${singleLineTruncated(params.toolCall.title ?? "permission request", 120)}`,
+        command ? `Command: ${singleLineTruncated(command, 200)}` : "",
+        params.description ? singleLineTruncated(params.description, 200) : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
       const ranked = ["allow_once", "allow_always", "reject_once"]
         .map((k) => options.find((o) => o.kind === k))
         .filter((o): o is acp.PermissionOption => !!o)
@@ -2602,8 +2628,9 @@ export class ChatController implements ClientDelegate, vscode.Disposable {
     const pending = this.pendingPermissions.get(entryId);
     if (!pending) return;
     const bg = this.backgroundTurnOf(entryId);
-    this.pendingPermissions.delete(entryId);
     const entry = (bg?.model ?? this.model).entries.find((e) => e.id === entryId);
+    if (optionId && !(entry?.kind === "permission" && entry.options.some((o) => o.optionId === optionId))) return;
+    this.pendingPermissions.delete(entryId);
     if (entry && entry.kind === "permission") {
       entry.state = optionId ? "selected" : "cancelled";
       entry.selectedOptionId = optionId;
@@ -2627,6 +2654,7 @@ export class ChatController implements ClientDelegate, vscode.Disposable {
 
     if (mode === "url") {
       const url = (params as { url?: string }).url ?? "";
+      if (!isWebUrl(url)) return { action: "decline" };
       const elicitationId = (params as { elicitationId?: string }).elicitationId;
       const entry: ChatEntry = {
         id: entryId,
@@ -2927,7 +2955,6 @@ export class ChatController implements ClientDelegate, vscode.Disposable {
 
   private gitPath?: Promise<string | undefined>;
 
-  /** The Git the built-in Git extension uses, else whatever is on PATH. */
   private findGit = (): Promise<string | undefined> =>
     (this.gitPath ??= (async () => {
       try {
@@ -2936,11 +2963,11 @@ export class ChatController implements ClientDelegate, vscode.Disposable {
           | { getAPI(v: 1): { git?: { path?: string } } }
           | undefined;
         const p = exports?.getAPI(1).git?.path;
-        if (p) return p;
+        if (p && path.isAbsolute(p)) return p;
       } catch {
         /* Git extension disabled or not ready */
       }
-      return "git";
+      return findOnPath("git");
     })());
 
   private diffUri = (label: string, content: string): vscode.Uri => {    const key = crypto.randomBytes(8).toString("hex");
@@ -3221,7 +3248,7 @@ export class ChatController implements ClientDelegate, vscode.Disposable {
         this.post({ type: "openCatalog" });
         break;
       case "openExternal":
-        await vscode.env.openExternal(vscode.Uri.parse(m.url));
+        if (isWebUrl(m.url)) await vscode.env.openExternal(vscode.Uri.parse(m.url));
         break;
       case "gitCheckout":
         await vscode.commands.executeCommand("git.checkout");
@@ -3356,11 +3383,10 @@ export function webviewHtml(webview: vscode.Webview, extensionUri: vscode.Uri): 
   const nonce = crypto.randomBytes(16).toString("hex");
   const csp = [
     `default-src 'none'`,
-    `img-src ${webview.cspSource} https: data:`,
+    `img-src ${webview.cspSource} data:`,
     `style-src ${webview.cspSource} 'unsafe-inline'`,
     `font-src ${webview.cspSource} data:`,
     `script-src 'nonce-${nonce}'`,
-    `connect-src https:`,
   ].join("; ");
   return `<!DOCTYPE html>
 <html lang="en">

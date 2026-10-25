@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.2
+
+Security fixes. Some of them change how Shipwreck behaves.
+
+- `shipwreck.customAgents`, `shipwreck.mcpServers`, `shipwreck.registryUrl` and `shipwreck.autoApprovePermissions` only apply from user settings. A workspace's `.vscode/settings.json` can no longer set them. Move any workspace values to your user settings.
+- Agents and helper tools start from folders on your PATH only. An executable in the open folder never runs in place of the real one.
+- Binary agents start from the command saved when they were installed, and only from inside their install folder. If one fails to start with a message about its install folder, reinstall it.
+- Agent downloads use HTTPS only, including redirects.
+- Images from the web in agent replies show as links. Data images in replies still show.
+- Links in the chat open only if they are http or https.
+- The permission notification for a chat running in the background names the agent and shows the command it wants to run.
+- Undo only covers files in your workspace folders, and only when Shipwreck read the file before the agent changed it. A link inside the workspace that points outside no longer counts as a workspace file.
+- The `vscode` MCP server only reads files in your workspace folders or open in the editor.
 ## 0.1.1
 
 First public release.

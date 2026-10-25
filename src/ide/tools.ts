@@ -1,5 +1,6 @@
 import * as vscode from "vscode";
 import * as path from "path";
+import { inWorkspace, samePath } from "../paths";
 
 /** One IDE tool exposed to agents over MCP. */
 export interface IdeTool {
@@ -38,11 +39,22 @@ function int(args: Record<string, unknown>, key: string, required = false): numb
 }
 
 export function resolvePath(p: string): vscode.Uri {
-  if (p.startsWith("file://")) return vscode.Uri.parse(p);
-  if (path.isAbsolute(p)) return vscode.Uri.file(p);
-  const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
-  if (!root) throw new ToolError(`Relative path "${p}" needs an open workspace folder`);
-  return vscode.Uri.file(path.join(root, p));
+  let uri: vscode.Uri;
+  if (p.startsWith("file://")) uri = vscode.Uri.parse(p);
+  else if (path.isAbsolute(p)) uri = vscode.Uri.file(p);
+  else {
+    const root = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+    if (!root) throw new ToolError(`Relative path "${p}" needs an open workspace folder`);
+    uri = vscode.Uri.file(path.join(root, p));
+  }
+  if (uri.scheme !== "file" || !(inWorkspace(uri.fsPath) || isOpen(uri))) {
+    throw new ToolError(`"${p}" is outside the workspace folders and open editors`);
+  }
+  return uri;
+}
+
+function isOpen(uri: vscode.Uri): boolean {
+  return vscode.workspace.textDocuments.some((d) => d.uri.scheme === "file" && samePath(d.uri.fsPath, uri.fsPath));
 }
 
 function rel(uri: vscode.Uri): string {
@@ -68,7 +80,7 @@ async function symbolPosition(
   const text = doc.lineAt(line - 1).text;
   const re = new RegExp(`(?<![\\w$])${symbol.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w$])`);
   const m = re.exec(text) ?? (text.includes(symbol) ? { index: text.indexOf(symbol) } : null);
-  if (!m) throw new ToolError(`"${symbol}" is not on line ${line}: ${text.trim()}`);
+  if (!m) throw new ToolError(`"${symbol}" is not on line ${line}`);
   return { doc, pos: new vscode.Position(line - 1, m.index + Math.floor(symbol.length / 2)) };
 }
 

@@ -2,7 +2,7 @@
   "name": "shipwreck",
   "displayName": "Shipwreck",
   "description": "Chat with any coding agent that speaks the Agent Client Protocol: Claude, Codex, Gemini and more, inside VS Code.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "publisher": "yaseen",
   "license": "GPL-3.0-or-later",
   "engines": {
@@ -297,6 +297,7 @@
         "shipwreck.customAgents": {
           "order": 3,
           "type": "array",
+          "scope": "machine",
           "default": [],
           "description": "Custom ACP agents to launch directly.",
           "items": {
@@ -335,6 +336,7 @@
         },
         "shipwreck.mcpServers": {
           "type": "object",
+          "scope": "machine",
           "default": {},
           "order": 4,
           "description": "MCP servers to give every agent, keyed by name. Changes reach the open chat right away, or when its running turn ends.",
@@ -370,6 +372,7 @@
         },
         "shipwreck.registryUrl": {
           "type": "string",
+          "scope": "machine",
           "default": "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json",
           "order": 6,
           "description": "Where the agent catalog comes from. Change it only to use a mirror or your own registry."
@@ -467,6 +470,7 @@
         "properties": {
         "shipwreck.autoApprovePermissions": {
           "type": "string",
+          "scope": "machine",
           "enum": [
             "never",
             "allowOnce",

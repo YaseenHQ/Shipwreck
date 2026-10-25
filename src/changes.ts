@@ -5,6 +5,7 @@ import * as path from "path";
 import type * as acp from "@agentclientprotocol/sdk";
 import { diffHunks, diffStats } from "./diffstats";
 import { currentTextIfExists, deleteFile, openDocument, writeFileBytes, writeTextFile } from "./acp/clientFs";
+import { inWorkspace } from "./paths";
 import type { Snapshot, Snapshotter } from "./snapshots";
 import type { ChangedFile, ChatEntry } from "./types";
 
@@ -18,8 +19,7 @@ type Before = string | null | undefined;
 interface Tracked {
   path: string;
   before: Promise<Before>;
-  /** Read before the edit ran, rather than rebuilt from a reported diff. */
-  exact: boolean;
+  readFromDisk: boolean;
   /** Latest diff each tool call reported for this file, for stats when `before` is unknown. */
   diffs: Map<string, { oldText?: string | null; newText: string }>;
 }
@@ -50,6 +50,8 @@ export type DiffUri = (label: string, content: string) => vscode.Uri;
 const caseInsensitive = process.platform === "win32" || process.platform === "darwin";
 const fileKey = (p: string) => (caseInsensitive ? path.normalize(p).toLowerCase() : path.normalize(p));
 const hash = (s: string | null) => (s === null ? null : crypto.createHash("sha1").update(s).digest("hex"));
+
+const isUndoTarget = (p: string) => path.isAbsolute(p) && inWorkspace(p);
 
 async function snapshot(filePath: string): Promise<Before> {
   const text = await currentTextIfExists(filePath);
@@ -117,7 +119,7 @@ export class ChangeTracker {
       await known.before;
       return;
     }
-    const tracked: Tracked = { path: filePath, before: snapshot(filePath), exact: true, diffs: new Map() };
+    const tracked: Tracked = { path: filePath, before: snapshot(filePath), readFromDisk: true, diffs: new Map() };
     t.files.set(k, tracked);
     await tracked.before;
   }
@@ -141,13 +143,13 @@ export class ChangeTracker {
     }
     const ran = u.status === "completed" || u.status === "failed";
     for (const [p, diff] of touched) {
-      if (!path.isAbsolute(p)) continue;
+      if (!isUndoTarget(p)) continue;
       const k = fileKey(p);
       let tracked = t.files.get(k);
       if (!tracked) {
         tracked = ran
-          ? { path: p, before: reconstruct(p, diff), exact: false, diffs: new Map() }
-          : { path: p, before: snapshot(p), exact: true, diffs: new Map() };
+          ? { path: p, before: reconstruct(p, diff), readFromDisk: false, diffs: new Map() }
+          : { path: p, before: snapshot(p), readFromDisk: true, diffs: new Map() };
         t.files.set(k, tracked);
       }
       if (diff) tracked.diffs.set(u.toolCallId, diff);
@@ -173,7 +175,7 @@ export class ChangeTracker {
       });
       for (const c of changed) {
         const k = fileKey(c.path);
-        if (t.files.get(k)?.exact || handled.has(k)) continue;
+        if (t.files.get(k)?.readFromDisk || handled.has(k)) continue;
         handled.add(k);
         const now = await currentTextIfExists(c.path);
         files.push({ path: c.path, add: c.add, del: c.del, ...(c.status === "A" ? { created: true } : {}) });
@@ -206,8 +208,9 @@ export class ChangeTracker {
         }
       }
       files.push({ path: tracked.path, ...stats, ...(before === null ? { created: true } : {}) });
-      const keep = before === undefined || before === null || before.length <= MAX_SNAPSHOT;
-      record.files.push({ path: tracked.path, before: keep ? before : undefined, afterHash: hash(after) });
+      const restorable =
+        tracked.readFromDisk && (before === null || (before !== undefined && before.length <= MAX_SNAPSHOT));
+      record.files.push({ path: tracked.path, before: restorable ? before : undefined, afterHash: hash(after) });
     }
     if (!files.length) return undefined;
     const id = `changes-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`;
@@ -309,13 +312,17 @@ export class ChangeTracker {
       );
       return [];
     }
+    const shown = (p: string) => vscode.workspace.asRelativePath(p);
     const edited: string[] = [];
     for (const f of doable) {
       const now = await currentTextIfExists(f.path);
-      if (hash(now === undefined ? null : now) !== f.afterHash) edited.push(path.basename(f.path));
+      if (hash(now === undefined ? null : now) !== f.afterHash) edited.push(shown(f.path));
     }
-    const what = doable.length === 1 ? path.basename(doable[0].path) : `${doable.length} files`;
+    const what = doable.length === 1 ? shown(doable[0].path) : `${doable.length} files`;
+    const listed = doable.slice(0, 20).map((f) => shown(f.path));
+    if (doable.length > 20) listed.push(`and ${doable.length - 20} more`);
     const detail = [
+      doable.length > 1 ? listed.join("\n") : "",
       `Files go back to how they were before ${scope}. Open editors can undo this with Ctrl+Z.`,
       edited.length ? `Changed since the agent's edits: ${edited.join(", ")}. Those later edits will be lost.` : "",
       targets.length > doable.length ? `${targets.length - doable.length} file(s) can't be undone automatically.` : "",

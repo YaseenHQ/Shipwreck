@@ -8,6 +8,8 @@ import type * as acp from "@agentclientprotocol/sdk";
 import { IDE_TOOLS, runTool } from "./tools";
 
 const PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const MAX_PRE_AUTH_CHARS = 1024;
+const MAX_AUTHED_LINE_CHARS = 10 * 1024 * 1024;
 export const IDE_SERVER_NAME = "vscode";
 
 type Rpc = { jsonrpc: "2.0"; id?: number | string | null; method?: string; params?: Record<string, unknown> };
@@ -69,6 +71,10 @@ export class IdeToolsServer implements vscode.Disposable {
       buf += chunk;
       let nl: number;
       while ((nl = buf.indexOf("\n")) >= 0) {
+        if (nl > (authed ? MAX_AUTHED_LINE_CHARS : MAX_PRE_AUTH_CHARS)) {
+          sock.destroy();
+          return;
+        }
         const line = buf.slice(0, nl).replace(/\r$/, "");
         buf = buf.slice(nl + 1);
         if (!authed) {
@@ -81,6 +87,7 @@ export class IdeToolsServer implements vscode.Disposable {
         }
         if (line.trim()) void this.handle(sock, line);
       }
+      if (buf.length > (authed ? MAX_AUTHED_LINE_CHARS : MAX_PRE_AUTH_CHARS)) sock.destroy();
     });
     sock.on("close", () => this.sockets.delete(sock));
     sock.on("error", () => sock.destroy());

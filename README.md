@@ -1,4 +1,4 @@
-# Shipwreck
+# Shipwreck - ACP for VSCode
 
 Shipwreck runs any [Agent Client Protocol](https://agentclientprotocol.com) (ACP) coding agent in one VS Code chat panel. Claude Code, ChatGPT Codex, OpenCode, Factory Droid, and other agents in the [ACP registry](https://agentclientprotocol.com/registry) all use the same chat, the same diffs etc.
 
@@ -48,10 +48,10 @@ Open them from the chat view's `...` menu, then **Settings**.
 | --- | --- | --- |
 | `shipwreck.defaultAgent` | `""` | Agent to start with before you pick one, by registry ID or custom agent name. |
 | `shipwreck.prewarm` | `true` | Start your last agent when VS Code starts. |
-| `shipwreck.customAgents` | `[]` | Custom agents to launch, as `{ name, command, args, env }` objects. |
-| `shipwreck.mcpServers` | `{}` | MCP servers to give every agent, keyed by name. |
+| `shipwreck.customAgents` | `[]` | Custom agents to launch, as `{ name, command, args, env }` objects. User settings only. |
+| `shipwreck.mcpServers` | `{}` | MCP servers to give every agent, keyed by name. User settings only. |
 | `shipwreck.ideTools` | `true` | Give agents the `vscode` MCP server with editor tools. Applies to new chats. |
-| `shipwreck.registryUrl` | Official registry URL | Where the agent catalog comes from. |
+| `shipwreck.registryUrl` | Official registry URL | Where the agent catalog comes from. User settings only. |
 | `shipwreck.acpV2` | `false` | Offer the draft ACP v2 protocol to agents that support it. Applies when an agent next starts. (Its off by default as recommed by ACP docs, but i use it personally and its pretty decent, give it a shot.)|
 
 **Chat**
@@ -76,7 +76,7 @@ Open them from the chat view's `...` menu, then **Settings**.
 
 | Setting | Default | Description |
 | --- | --- | --- |
-| `shipwreck.autoApprovePermissions` | `never` | Answer permission requests for you: `never`, `allowOnce`, or `always`. |
+| `shipwreck.autoApprovePermissions` | `never` | Answer permission requests for you: `never`, `allowOnce`, or `always`. User settings only. |
 | `shipwreck.changeSnapshots` | `true` | Snapshot the workspace with Git at each turn so Changes can list and undo every change. |
 
 ## Compatibility
@@ -112,8 +112,8 @@ Pushing a tag `v<version>` runs `.github/workflows/release.yml`. It type-checks,
 
 ```bash
 # bump "version" in package.json and package-lock.json, add a "## <version>" section to CHANGELOG.md, commit
-git tag v0.1.1
-git push origin main v0.1.1
+git tag v0.1.2
+git push origin main v0.1.2
 ```
 
 Running the workflow by hand (Actions, Release, Run workflow) does the same checks and uploads the VSIX as a build artifact without releasing.

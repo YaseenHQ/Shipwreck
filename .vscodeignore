@@ -10,7 +10,9 @@ tsconfig.json
 **/*.map
 *.ts
 .gitignore
+.env*
 .ref/**
+.audit/**
 preview/**
 *.vsix
 AGENTS.md

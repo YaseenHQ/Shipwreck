@@ -35,7 +35,6 @@ export interface InstalledAgentRecord {
   kind: DistributionKind;
   /** For binary installs: directory containing the extracted archive. */
   installDir?: string;
-  /** Command argv resolved at launch time (recomputed on update). */
   command: string;
   args: string[];
   env?: Record<string, string>;

@@ -2,11 +2,12 @@ import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs/promises";
 import * as crypto from "crypto";
-import * as http from "http";
 import * as https from "https";
 import { spawnSync } from "child_process";
+import { findOnPath } from "./acp/process";
 import { RegistryAgent, RegistryService, platformKey } from "./registry";
 import { IconService } from "./icons";
+import { isDirectChild, isInside } from "./paths";
 import { AgentDescriptor, CustomAgentConfig, InstalledAgentRecord } from "./types";
 
 const INSTALLED_KEY = "shipwreck.installedAgents";
@@ -28,9 +29,16 @@ export interface LaunchSpec {
 }
 
 export function commandExists(cmd: string): boolean {
-  const tool = process.platform === "win32" ? "where" : "which";
-  const r = spawnSync(tool, [cmd], { shell: false, stdio: "ignore" });
-  return r.status === 0;
+  return !!findOnPath(cmd);
+}
+
+const SAFE_SEGMENT = /^[\w.-]+$/;
+
+function safeSegment(value: string, what: string): string {
+  if (!SAFE_SEGMENT.test(value) || value === "." || value === "..") {
+    throw new Error(`Invalid agent ${what} in the registry: ${JSON.stringify(value)}`);
+  }
+  return value;
 }
 
 /** npm package runner executable for the current platform. */
@@ -146,11 +154,13 @@ export class Installer {
 
     let record: InstalledAgentRecord;
     if (dist.kind === "binary") {
-      const dir = vscode.Uri.joinPath(
-        this.context.globalStorageUri,
-        "agents",
-        `${agent.id}-${agent.version ?? "latest"}`,
-      ).fsPath;
+      const dir = path.join(
+        this.agentsDir(),
+        `${safeSegment(agent.id, "id")}-${safeSegment(agent.version ?? "latest", "version")}`,
+      );
+      if (!isDirectChild(this.agentsDir(), dir) || !isInside(dir, path.resolve(dir, dist.dist.cmd))) {
+        throw new Error(`${agent.name} has an invalid install folder or command in the registry.`);
+      }
       progress?.report({ message: `Downloading ${agent.name}…` });
       await this.downloadAndExtract(agent, dist.dist, dir, progress);
       record = {
@@ -205,20 +215,16 @@ export class Installer {
     if (id.startsWith("custom:")) {
       const config = vscode.workspace.getConfiguration("shipwreck");
       const name = id.slice("custom:".length);
-      const values = config.inspect<CustomAgentConfig[]>("customAgents");
-      for (const [target, agents] of [
-        [vscode.ConfigurationTarget.WorkspaceFolder, values?.workspaceFolderValue],
-        [vscode.ConfigurationTarget.Workspace, values?.workspaceValue],
-        [vscode.ConfigurationTarget.Global, values?.globalValue],
-      ] as const) {
-        if (!agents?.some((a) => a.name === name)) continue;
-        await config.update("customAgents", agents.filter((a) => a.name !== name), target);
+      // The setting is machine-scoped, so only the user value can hold the agent.
+      const agents = config.inspect<CustomAgentConfig[]>("customAgents")?.globalValue;
+      if (agents?.some((a) => a.name === name)) {
+        await config.update("customAgents", agents.filter((a) => a.name !== name), vscode.ConfigurationTarget.Global);
       }
       this.onDidChangeEmitter.fire();
       return;
     }
     const rec = this.record(id);
-    if (rec?.installDir) {
+    if (rec?.installDir && isDirectChild(this.agentsDir(), rec.installDir)) {
       await fs.rm(rec.installDir, { recursive: true, force: true }).catch(() => undefined);
     }
     await this.save(this.installed().filter((r) => r.id !== id));
@@ -244,19 +250,36 @@ export class Installer {
     if (!rec) throw new Error(`Agent "${agentId}" is not installed.`);
 
     if (rec.kind === "binary") {
-      const agent = this.registry.agent(agentId);
-      const dist = agent ? this.registry.distFor(agent) : undefined;
-      if (dist?.kind === "binary") return this.binaryLaunch(rec, dist.dist);
-      // Registry entry vanished: reuse the stored resolved command.
-      return { command: rec.command, args: rec.args, env: rec.env, description: rec.name };
+      if (!rec.command) {
+        const agent = this.registry.agent(agentId);
+        const dist = agent ? this.registry.distFor(agent) : undefined;
+        if (dist?.kind !== "binary") throw new Error(`${rec.name} has no launch command recorded. Reinstall it.`);
+        return this.binaryLaunch(rec, dist.dist);
+      }
+      this.assertCommandInsideInstallDir(rec, rec.command);
     }
     return { command: rec.command, args: rec.args, env: rec.env, description: rec.name };
+  }
+
+  private agentsDir(): string {
+    return path.join(this.context.globalStorageUri.fsPath, "agents");
+  }
+
+  private assertCommandInsideInstallDir(rec: InstalledAgentRecord, cmdPath: string): void {
+    if (
+      !rec.installDir ||
+      !isDirectChild(this.agentsDir(), rec.installDir) ||
+      !isInside(rec.installDir, path.resolve(rec.installDir, cmdPath))
+    ) {
+      throw new Error(`${rec.name}'s launch command is outside its install folder. Reinstall it.`);
+    }
   }
 
   private async binaryLaunch(
     rec: InstalledAgentRecord,
     dist: { cmd: string; args?: string[]; env?: Record<string, string> },
   ): Promise<LaunchSpec> {
+    this.assertCommandInsideInstallDir(rec, dist.cmd);
     let cmdPath = path.resolve(rec.installDir!, dist.cmd);
     // Some archives wrap everything in a single top-level directory.
     if (!(await exists(cmdPath))) {
@@ -267,6 +290,7 @@ export class Installer {
         if (await exists(nested)) cmdPath = nested;
       }
     }
+    this.assertCommandInsideInstallDir(rec, cmdPath);
     return {
       command: cmdPath,
       args: dist.args ?? [],
@@ -307,11 +331,10 @@ export class Installer {
   }
 }
 
-/** Minimal download helper with redirect support (keeps the dep tree small). */
 function download(url: string, dest: string, redirects = 5): Promise<void> {
   return new Promise((resolve, reject) => {
-    const get = url.startsWith("https:") ? https.get : http.get;
-    const req = get(url, { headers: { "user-agent": "vscode-acp-client" } }, (res) => {
+    if (new URL(url).protocol !== "https:") return reject(new Error(`Refusing to download over a non-HTTPS URL: ${url}`));
+    const req = https.get(url, { headers: { "user-agent": "vscode-acp-client" } }, (res) => {
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
         res.resume();
         if (redirects <= 0) return reject(new Error("Too many redirects"));
@@ -337,16 +360,17 @@ function download(url: string, dest: string, redirects = 5): Promise<void> {
  */
 async function extractArchive(archive: string, destDir: string): Promise<void> {
   const isZip = archive.toLowerCase().endsWith(".zip");
-  const tar = process.platform === "win32" ? "tar.exe" : "tar";
+  const tar = findOnPath("tar");
   const args = isZip
     ? ["-xf", archive, "-C", destDir]
     : ["-xzf", archive, "-C", destDir];
-  const r = spawnSync(tar, args, { stdio: "pipe" });
-  if (r.status === 0) return;
+  const r = tar ? spawnSync(tar, args, { stdio: "pipe" }) : undefined;
+  if (r?.status === 0) return;
 
-  if (isZip && process.platform === "win32") {
+  const powershell = isZip && process.platform === "win32" ? findOnPath("powershell") : undefined;
+  if (powershell) {
     const ps = spawnSync(
-      "powershell.exe",
+      powershell,
       [
         "-NoProfile",
         "-NonInteractive",
@@ -358,6 +382,6 @@ async function extractArchive(archive: string, destDir: string): Promise<void> {
     if (ps.status === 0) return;
   }
   throw new Error(
-    `Failed to extract ${archive}: ${r.stderr?.toString() || r.error?.message || "unknown error"}`,
+    `Failed to extract ${archive}: ${r ? r.stderr?.toString() || r.error?.message || "unknown error" : "tar was not found on PATH"}`,
   );
 }

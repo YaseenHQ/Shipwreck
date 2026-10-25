@@ -11,10 +11,14 @@ const esbuild = require("esbuild");
 
 const out = path.join(os.tmpdir(), `snap-${Date.now()}.cjs`);
 esbuild.buildSync({
-  entryPoints: [path.join(__dirname, "..", "src", "snapshots.ts")],
+  stdin: {
+    contents: 'export * from "./src/snapshots"; export { findOnPath, resolveCommand } from "./src/acp/process";',
+    resolveDir: path.join(__dirname, ".."),
+    loader: "ts",
+  },
   bundle: true, platform: "node", format: "cjs", outfile: out,
 });
-const { Snapshotter } = require(out);
+const { Snapshotter, findOnPath, resolveCommand } = require(out);
 
 let passed = 0;
 let failures = 0;
@@ -133,6 +137,30 @@ const snaps = new Snapshotter(store, async () => "git");
     const u = await snaps.read(snap, "u.txt");
     ok(w && w.equals(Buffer.from("a\r\nb\r\n")), "autocrlf repo: tracked file restores with CRLF");
     ok(u && u.equals(Buffer.from("x\r\ny\r\n")), "autocrlf repo: untracked file restores with CRLF");
+  }
+
+  {
+    const planted = path.join(tmp, "planted");
+    fs.mkdirSync(planted);
+    fs.writeFileSync(path.join(planted, process.platform === "win32" ? "git.exe" : "git"), "", { mode: 0o755 });
+    const savedPath = process.env.PATH;
+    const savedCwd = process.cwd();
+    try {
+      process.chdir(planted);
+      process.env.PATH = `.${path.delimiter}${savedPath}`;
+      const found = findOnPath("git");
+      ok(!!found && path.isAbsolute(found) && !found.toLowerCase().startsWith(planted.toLowerCase()),
+        "findOnPath: resolves git from absolute PATH folders, never the working directory");
+      ok(process.platform !== "win32" || (findOnPath("git.exe") ?? "").toLowerCase() === found.toLowerCase(), "findOnPath: a name that already has its extension is found as is");
+      ok(resolveCommand("git") === found && resolveCommand(path.join(planted, "git")) === path.join(planted, "git"),
+        "resolveCommand: bare names resolved from PATH, paths kept");
+      let missing;
+      try { resolveCommand("no-such-command-shipwreck"); } catch (e) { missing = e; }
+      ok(missing && /command not found on PATH/.test(missing.message), "resolveCommand: unknown bare name fails clearly");
+    } finally {
+      process.chdir(savedCwd);
+      process.env.PATH = savedPath;
+    }
   }
 
   {

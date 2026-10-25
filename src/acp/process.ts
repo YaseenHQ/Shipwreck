@@ -1,4 +1,48 @@
 import { ChildProcess, spawn } from "child_process";
+import * as fs from "fs";
+import * as path from "path";
+
+function envVar(env: NodeJS.ProcessEnv, key: string): string | undefined {
+  if (process.platform !== "win32") return env[key];
+  return Object.entries(env)
+    .filter(([k]) => k.toUpperCase() === key)
+    .pop()?.[1];
+}
+
+/**
+ * An executable's absolute path, searched in absolute PATH folders only.
+ * Spawning a bare name on Windows would also search the working directory,
+ * which can be a workspace that ships its own git.exe or npx.cmd.
+ */
+export function findOnPath(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  let exts = [""];
+  if (process.platform === "win32") {
+    const pathext = (envVar(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
+    const ext = path.extname(name).toUpperCase();
+    if (!ext || !pathext.some((e) => e.toUpperCase() === ext)) exts = pathext;
+  }
+  for (const dir of (envVar(env, "PATH") ?? "").split(path.delimiter)) {
+    if (!dir || !path.isAbsolute(dir)) continue;
+    for (const ext of exts) {
+      const file = path.join(dir, name + ext);
+      try {
+        if (!fs.statSync(file).isFile()) continue;
+        if (process.platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
+        return file;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return undefined;
+}
+
+export function resolveCommand(command: string, env?: NodeJS.ProcessEnv): string {
+  if (/[\\/]/.test(command)) return command;
+  const found = findOnPath(command, { ...process.env, ...env });
+  if (!found) throw new Error(`${command}: command not found on PATH`);
+  return found;
+}
 
 /**
  * Quote a single argument for cmd.exe. Follows MSVC CommandLineToArgvW rules
@@ -50,8 +94,9 @@ export function spawnProcess(
 /** Kill a process and (on Windows) its whole tree. */
 export function killProcessTree(child: ChildProcess): void {
   try {
-    if (process.platform === "win32" && child.pid) {
-      spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+    const taskkill = process.platform === "win32" ? findOnPath("taskkill") : undefined;
+    if (taskkill && child.pid) {
+      spawn(taskkill, ["/pid", String(child.pid), "/t", "/f"], {
         stdio: "ignore",
         windowsHide: true,
       });

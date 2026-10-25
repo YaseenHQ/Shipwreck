@@ -130,6 +130,20 @@ const linked = new Marked({
 
 const purifier = DOMPurify();
 
+function remoteImagesToLinks(node: Node): void {
+  if (node.nodeName !== "IMG") return;
+  const img = node as Element;
+  const src = img.getAttribute("src") ?? "";
+  img.removeAttribute("srcset");
+  if (!/^https?:/i.test(src)) return;
+  const link = img.ownerDocument.createElement("a");
+  link.setAttribute("href", src);
+  link.textContent = img.getAttribute("alt") || src;
+  img.replaceWith(link);
+}
+
+purifier.addHook("afterSanitizeAttributes", remoteImagesToLinks);
+
 function sanitize(html: string): string {
   return purifier.sanitize(html, {
     USE_PROFILES: { html: true },

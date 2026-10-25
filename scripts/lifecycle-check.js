@@ -606,7 +606,8 @@ const lastMsg = (c, type) => [...c.msgs].reverse().find((m) => m.type === type);
       options: [{ optionId: "ok", name: "Allow", kind: "allow_once" }],
     });
     await sleep(5);
-    ok(c.needsApproval, "stop: approval pending before cancel");
+    c.resolvePermission(c.model.entries.find((e) => e.kind === "permission").id, "not-offered");
+    ok(c.needsApproval, "stop: approval pending before cancel, an option the agent did not offer is ignored");
     c.cancelTurn();
     const res = await Promise.race([permP, sleep(500).then(() => ({ outcome: { outcome: "still pending" } }))]);
     ok(res.outcome.outcome === "cancelled", `stop: pending approval answered cancelled (${res.outcome.outcome})`);
@@ -1588,6 +1589,29 @@ const lastMsg = (c, type) => [...c.msgs].reverse().find((m) => m.type === type);
       await installer.uninstall("custom:Remove");
       ok(JSON.stringify(installer.descriptors().map((a) => a.id)) === '["custom:Keep"]',
         "custom uninstall: removes the configured agent and retains the other");
+      const binaries = new Installer(c.context, { agents: () => [], distFor: (a) => ({ kind: "binary", dist: a.dist }) });
+      const binary = (id, version, cmd, archive = "https://example.invalid/a.zip") => ({ id, name: id, version, dist: { archive, cmd } });
+      for (const [agent, why, expected] of [
+        [binary("../escape", "1.0.0", "a"), "id with a path separator", /Invalid agent id/],
+        [binary("ok", "..", "a"), "version '..'", /Invalid agent version/],
+        [binary("ok", "1.0.0", "../../outside.exe"), "command outside the install folder", /invalid install folder or command/],
+        [binary("ok", "1.0.0", path.resolve(os.tmpdir(), "abs.exe")), "absolute command", /invalid install folder or command/],
+        [binary("ok", "1.0.0", "a", "http://example.invalid/a.zip"), "plain HTTP archive", /non-HTTPS/],
+      ]) {
+        const err = await binaries.install(agent).then(() => undefined, (e) => e);
+        ok(err instanceof Error && expected.test(err.message), `install: refuses ${why}`, err?.message);
+      }
+      const agentsDir = path.join(c.context.globalStorageUri.fsPath, "agents");
+      await c.context.globalState.update("shipwreck.installedAgents", [
+        { id: "esc", name: "Esc", kind: "binary", installDir: path.join(agentsDir, "esc-1"),
+          command: path.join(agentsDir, "other-1", "x.exe"), args: [], installedAt: 0 },
+        { id: "far", name: "Far", kind: "binary", installDir: path.join(agentsDir, "..", "far-1"),
+          command: path.join(agentsDir, "..", "far-1", "x.exe"), args: [], installedAt: 0 },
+      ]);
+      for (const id of ["esc", "far"]) {
+        const err = await installer.launchSpec(id).then(() => undefined, (e) => e);
+        ok(err instanceof Error && /outside its install folder/.test(err.message), `launch: refuses ${id} record`, err?.message);
+      }
     } finally {
       delete globalThis.__acpShimConfig;
       delete globalThis.__acpShimUpdate;

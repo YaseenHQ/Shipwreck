@@ -178,6 +178,7 @@ async function main() {
   ok((await t.load("../../etc/passwd")) === undefined, "changes: load rejects odd ids");
 
   /* ---- ChangeTracker: agent-side edits reported in tool calls ---- */
+  vscode.workspace.workspaceFolders.push({ uri: vscode.Uri.file(tmp), name: "tmp", index: 1 });
   const agentFile = path.join(tmp, "src", "agent.ts");
   fs.writeFileSync(agentFile, "let v = 1;\nkeep();\n");
   const t2 = new m.ChangeTracker(store);
@@ -194,12 +195,14 @@ async function main() {
     content: [{ type: "diff", path: lateFile, oldText: "old line", newText: "NEW LINE" }] });
   t2.noteUpdate("s2", { sessionUpdate: "tool_call", toolCallId: "c3", kind: "edit", status: "completed",
     content: [{ type: "diff", path: "relative.ts", oldText: "a", newText: "b" }] });
+  t2.noteUpdate("s2", { sessionUpdate: "tool_call_update", toolCallId: "c4", status: "completed",
+    content: [{ type: "diff", path: path.join(path.dirname(tmp), "outside.ts"), oldText: "a", newText: "b" }] });
   t2.noteUpdate("s2", { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "x" } });
   const e2 = await t2.finish("s2");
-  ok(e2 && e2.files.length === 2, "agent edits: both files listed, relative path ignored", e2);
+  ok(e2 && e2.files.length === 2, "agent edits: both files listed, relative and outside-workspace paths ignored", e2);
   const rec2 = await loadSaved(t2, e2.id);
   const lateRec = rec2.files.find((f) => sameFile(f.path, lateFile));
-  ok(lateRec && lateRec.before === "head\nold line\ntail\n", "agent edits: before text rebuilt from the reported diff", lateRec);
+  ok(lateRec && lateRec.before === undefined, "agent edits: before text rebuilt from a reported diff is not kept for undo", lateRec);
   ok(rec2.files.find((f) => sameFile(f.path, agentFile)).before === "let v = 1;\nkeep();\n",
     "agent edits: pending call snapshotted before the write");
 
@@ -229,7 +232,8 @@ async function main() {
   globalThis.__acpShimWarning = (msg, opts, ...items) => { asked = { msg, opts, items }; return "Undo"; };
   const done = await t.revert(rec);
   ok(done.length === 2, "undo: both files restored");
-  ok(/Changed since the agent's edits: edit\.ts/.test(asked.opts.detail), "undo: warns about edits made after the turn", asked.opts.detail);
+  ok(/Changed since the agent's edits: .*edit\.ts\./.test(asked.opts.detail), "undo: warns about edits made after the turn", asked.opts.detail);
+  ok(asked.opts.detail.split("\n").filter((l) => /(edit|created)\.ts$/.test(l)).length === 2, "undo: confirm lists every file's path", asked.opts.detail);
   ok(fs.readFileSync(edited, "utf8") === "a\nb\nc\n", "undo: edited file back to its pre-turn text");
   ok(!fs.existsSync(created), "undo: created file deleted");
   const unknown = { files: [{ path: edited, before: undefined, afterHash: null }] };
@@ -270,6 +274,12 @@ async function main() {
     "ide: clean file reported as such");
   const bad = await server.dispatch("tools/call", { name: "find_definition", arguments: { path: "a.ts" } });
   ok(bad.isError && /"line" is required/.test(bad.content[0].text), "ide: argument errors come back as tool errors", bad);
+  const outsidePaths = [path.join(path.dirname(tmp), "outside.ts"), "../outside.ts"];
+  if (process.platform === "win32") outsidePaths.push("file://host/share/x.ts");
+  for (const outside of outsidePaths) {
+    const res = await server.dispatch("tools/call", { name: "get_document_symbols", arguments: { path: outside } });
+    ok(res.isError && /outside the workspace/.test(res.content[0].text), `ide: ${outside} is refused`, res.content[0].text);
+  }
   const unk = await server.dispatch("tools/call", { name: "nope", arguments: {} });
   ok(unk.isError, "ide: unknown tool is a tool error");
   const tabUri = vscode.Uri.file(aTs);

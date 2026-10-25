@@ -11,16 +11,13 @@ permissions:
 jobs:
   release:
     runs-on: windows-latest
-    env:
-      VSCE_PAT: ${{ secrets.VSCE_PAT }}
-      OVSX_PAT: ${{ secrets.OVSX_PAT }}
     defaults:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
           cache: npm
@@ -45,9 +42,9 @@ jobs:
       - name: Package
         run: |
           npm pkg set repository.type=git repository.url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
-          npx --yes @vscode/vsce@3 package --no-dependencies -o "${{ steps.meta.outputs.vsix }}"
+          npx --yes @vscode/vsce@3.9.2 package --no-dependencies -o "${{ steps.meta.outputs.vsix }}"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ steps.meta.outputs.vsix }}
           path: ${{ steps.meta.outputs.vsix }}
@@ -62,10 +59,24 @@ jobs:
             --title "Shipwreck ${{ steps.meta.outputs.version }}" \
             --notes-file release-notes.md
 
+      - name: Check which publish tokens are set
+        id: tokens
+        if: github.ref_type == 'tag'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          echo "vsce=$([ -n "$VSCE_PAT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "ovsx=$([ -n "$OVSX_PAT" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+
       - name: Publish to the VS Code Marketplace
-        if: github.ref_type == 'tag' && env.VSCE_PAT != ''
-        run: npx --yes @vscode/vsce@3 publish --packagePath "${{ steps.meta.outputs.vsix }}"
+        if: github.ref_type == 'tag' && steps.tokens.outputs.vsce == 'true'
+        env:
+          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+        run: npx --yes @vscode/vsce@3.9.2 publish --packagePath "${{ steps.meta.outputs.vsix }}"
 
       - name: Publish to Open VSX
-        if: github.ref_type == 'tag' && env.OVSX_PAT != ''
-        run: npx --yes ovsx@0 publish "${{ steps.meta.outputs.vsix }}"
+        if: github.ref_type == 'tag' && steps.tokens.outputs.ovsx == 'true'
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: npx --yes ovsx@0.10.12 publish "${{ steps.meta.outputs.vsix }}"
