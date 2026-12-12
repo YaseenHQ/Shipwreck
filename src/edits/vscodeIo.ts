@@ -22,6 +22,7 @@ export const vscodeWatchSource: WatchSource = {
 };
 
 const strictUtf8 = new TextDecoder("utf-8", { fatal: true });
+const UTF8_BOM = Buffer.from([0xef, 0xbb, 0xbf]);
 
 function openDocument(p: string): vscode.TextDocument | undefined {
   const k = pathKey(p);
@@ -34,6 +35,14 @@ function openDocument(p: string): vscode.TextDocument | undefined {
  * editor's save changed them (line endings, encoding), the exact bytes win.
  */
 export const bufferIo: FileIo = {
+  async unsaved(p) {
+    const doc = openDocument(p);
+    if (!doc?.isDirty) return undefined;
+    const text = Buffer.from(doc.getText(), "utf8");
+    // The editor shows text without the byte order mark; keep the file's.
+    const head = await fsp.readFile(p).then((b) => b.subarray(0, 3), () => undefined);
+    return head && UTF8_BOM.equals(head) ? Buffer.concat([UTF8_BOM, text]) : text;
+  },
   async write(p, bytes) {
     const doc = openDocument(p);
     let text: string | undefined;

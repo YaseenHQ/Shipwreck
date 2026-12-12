@@ -21,6 +21,8 @@ import { noWatch, type WatchSource } from "./watcher";
 
 /** Writes restored files. The host writes through the open editor buffer when there is one. */
 export interface FileIo {
+  /** The file's unsaved content when an editor holds edits not on disk yet; undefined: the disk is current. */
+  unsaved?(absPath: string): Promise<Uint8Array | undefined>;
   write(absPath: string, bytes: Uint8Array): Promise<void>;
   remove(absPath: string): Promise<void>;
 }
@@ -462,13 +464,15 @@ export class EditTracker implements ChangeTrackerPort {
   /**
    * Moves one file from `after` to `before` (or back). When the file changed
    * since, the change is undone with a three-way merge that keeps the later
-   * edits; overlapping edits fail instead of being overwritten.
+   * edits, unsaved editor edits included; overlapping edits fail instead of
+   * being overwritten.
    */
   private async restoreFile(f: FileRecord, to: "before" | "after"): Promise<void> {
     const target = to === "before" ? f.before : f.after;
     const from = to === "before" ? f.after : f.before;
     const store = this.storeByRoot(f.root);
-    const current = await this.currentId(f.path, store);
+    const unsaved = await this.io.unsaved?.(f.path);
+    const current = unsaved ? blobId(unsaved) : await this.currentId(f.path, store);
     if (current === target) return;
     let bytes: Uint8Array | null;
     if (current === from) {
@@ -476,7 +480,8 @@ export class EditTracker implements ChangeTrackerPort {
     } else if (current === null || target === null || from === null) {
       throw new Error("the file was changed after the agent's edit");
     } else {
-      bytes = await this.merge3(await this.mustRead(store, current), await this.mustRead(store, from), await this.mustRead(store, target));
+      const ours = unsaved ?? (await this.mustRead(store, current));
+      bytes = await this.merge3(ours, await this.mustRead(store, from), await this.mustRead(store, target));
     }
     if (bytes === null) await this.io.remove(f.path);
     else await this.io.write(f.path, bytes);

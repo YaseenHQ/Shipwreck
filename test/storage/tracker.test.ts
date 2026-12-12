@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { afterEach, describe, expect, it } from "vitest";
-import { EditTracker } from "../../src/edits/tracker";
+import { diskIo, EditTracker, type FileIo } from "../../src/edits/tracker";
 import { ManualWatchSource } from "../../src/edits/watcher";
 import { findGit, makeRepo, read, tempDir, write } from "./repo";
 
@@ -10,9 +10,9 @@ afterEach(() => {
   for (const t of open.splice(0)) t.dispose();
 });
 
-function tracker(baseDir = tempDir("store")) {
+function tracker(baseDir = tempDir("store"), io?: FileIo) {
   const watch = new ManualWatchSource();
-  const t = new EditTracker({ baseDir, git: findGit, watch, maintenanceDelayMs: 0 });
+  const t = new EditTracker({ baseDir, git: findGit, watch, maintenanceDelayMs: 0, ...(io ? { io } : {}) });
   open.push(t);
   return { t, watch, baseDir };
 }
@@ -141,6 +141,39 @@ describe("change tracking", () => {
     // Redo puts the agent's change back on top of the user's edit.
     await t.redo("s", [fence.turnId], doc);
     expect(read(repo, "doc.txt")).toBe(later.join("\n") + "\n");
+  });
+
+  it("keeps unsaved editor edits made after the turn when undoing it", async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+    const repo = makeRepo({ "doc.txt": lines.join("\n") + "\n", "clash.txt": "c1\n" });
+    const doc = path.join(repo, "doc.txt");
+    const clash = path.join(repo, "clash.txt");
+    // Editor buffers with edits not saved yet, as the host's buffer io reports them.
+    const buffers = new Map<string, string>();
+    const io: FileIo = {
+      unsaved: async (p) => (buffers.has(p) ? Buffer.from(buffers.get(p)!) : undefined),
+      write: async (p, b) => {
+        buffers.delete(p);
+        await diskIo.write(p, b);
+      },
+      remove: diskIo.remove,
+    };
+    const { t, watch } = tracker(undefined, io);
+    const fence = await t.begin("s", [repo]);
+    t.touch("s", [doc, clash]);
+    const agent = lines.map((l, i) => (i === 1 ? "line 1 by the agent" : l));
+    write(repo, "doc.txt", agent.join("\n") + "\n");
+    write(repo, "clash.txt", "c2 by the agent\n");
+    watch.fire(doc, clash);
+    await t.finish("s", fence.turnId);
+
+    buffers.set(doc, agent.map((l, i) => (i === 25 ? "line 25 typed, not saved" : l)).join("\n") + "\n");
+    buffers.set(clash, "c3 typed over the agent's line\n");
+    const r = await t.revert("s", [fence.turnId]);
+    expect(r).toMatchObject({ status: "done", reverted: [doc], failed: [{ path: clash }] });
+    expect(read(repo, "doc.txt")).toBe(lines.map((l, i) => (i === 25 ? "line 25 typed, not saved" : l)).join("\n") + "\n");
+    expect(read(repo, "clash.txt")).toBe("c2 by the agent\n");
+    expect(buffers.get(clash)).toBe("c3 typed over the agent's line\n");
   });
 
   it("restores CRLF and mixed line endings byte for byte, from a fresh instance", async () => {
