@@ -7,6 +7,7 @@
  * Written against 0.1.2 behaviour; kept as the regression suite when the
  * host is replaced.
  */
+import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fake } from "../vscode-fake";
 import { AgentError, fakeAgents, type FakeAgent } from "./fakes/fakeAgent";
@@ -69,6 +70,22 @@ describe("session flow", () => {
     );
     expect(host.agents.spawned).toEqual([]);
     expect(host.fetches).toEqual([]);
+  });
+
+  it("the chat page loads the script and stylesheet the build writes", async () => {
+    host = await startHost({ agents: ["A"] });
+    const view = host.openView();
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- esbuild.js is the CommonJS build script
+    const { configs } = require("../../esbuild.js") as { configs(o: { production: boolean }): Record<string, import("esbuild").BuildOptions> };
+    const web = configs({ production: true }).webview;
+    const built = (web.entryPoints as string[]).map((e) => {
+      const name = path.basename(e).replace(/\.[^.]+$/, "");
+      return e.endsWith(".css") ? `${name}.css` : `${name}${web.outExtension?.[".js"] ?? ".js"}`;
+    });
+    const html = (view.view.webview as { html: string }).html;
+    const loaded = [...html.matchAll(/(?:src|href)="([^"]+)"/g)].map((m) => path.basename(m[1]));
+    expect(loaded.sort()).toEqual(built.sort());
+    expect(html).toMatch(/<script type="module"/);
   });
 
   it("selecting an agent starts it once, initializes and opens one session in the workspace", async () => {

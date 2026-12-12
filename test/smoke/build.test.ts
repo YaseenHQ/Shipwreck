@@ -6,8 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const root = join(__dirname, "../..");
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- esbuild.js is the CommonJS build script
-const { configs } = require(join(root, "esbuild.js")) as {
+const { configs, copyAssets } = require(join(root, "esbuild.js")) as {
   configs(o: { production: boolean }): Record<string, import("esbuild").BuildOptions>;
+  copyAssets(outDir: string): void;
 };
 
 let tmp = "";
@@ -27,6 +28,9 @@ beforeAll(async () => {
     cpSync(join(root, f), join(tmp, f));
   }
   cpSync(join(root, "media"), join(tmp, "media"), { recursive: true });
+  copyAssets(join(tmp, "dist"));
+  // Stands in for the compiled Windows launcher.
+  writeFileSync(join(tmp, "dist", "shipwreck-launch-x64.exe"), "MZ");
   for (const decoy of ["src/decoy.ts", "node_modules/decoy/index.js", "bench/baseline.json", "dist/meta/x.json", ".env"]) {
     mkdirSync(join(tmp, decoy, ".."), { recursive: true });
     writeFileSync(join(tmp, decoy), "{}");
@@ -52,8 +56,8 @@ afterAll(() => {
 });
 
 describe("build smoke", () => {
-  it("builds the host, the IDE bridge and the webview", () => {
-    for (const f of ["extension.js", "ideBridge.js", "main.webview.js", "styles.css"]) {
+  it("builds the host, the IDE bridge, the webview and the agent watchdog", () => {
+    for (const f of ["extension.js", "ideBridge.js", "main.webview.js", "styles.css", "agentWatchdog.cjs"]) {
       expect(statSync(join(tmp, "dist", f)).size, f).toBeGreaterThan(0);
     }
     // Production maps are external: written, but not linked from the bundle.
@@ -66,7 +70,8 @@ describe("build smoke", () => {
       .map((p) => relative(tmp, p).replace(/\\/g, "/"))
       .filter(
         (f) =>
-          /^dist\/[^/]+\.(js|css)$/.test(f) ||
+          /^dist\/[^/]+\.(js|cjs|css)$/.test(f) ||
+          /^dist\/shipwreck-launch-[a-z0-9]+\.exe$/.test(f) ||
           f.startsWith("media/icons/") ||
           ["media/brand/icon-128.png", "media/brand/shipwreck.svg"].includes(f) ||
           ["package.json", "README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"].includes(f),

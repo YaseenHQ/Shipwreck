@@ -28,6 +28,8 @@
   "files": [
     "dist/**/*.js",
     "dist/**/*.css",
+    "dist/agentWatchdog.cjs",
+    "dist/shipwreck-launch-*.exe",
     "media/icons/**",
     "media/brand/icon-128.png",
     "media/brand/shipwreck.svg",
@@ -799,7 +801,7 @@
     "test": "vitest run",
     "bench": "node scripts/bench.js",
     "check-size": "node scripts/check-size.js",
-    "package": "node esbuild.js --production && vsce package --no-dependencies"
+    "package": "node esbuild.js --production && node native/launch/build.js && vsce package --no-dependencies"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "2.15.0",

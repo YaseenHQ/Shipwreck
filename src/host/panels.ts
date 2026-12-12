@@ -38,8 +38,8 @@ function connect(
   webview.options = options(d);
   webview.html = webviewHtml({
     cspSource: webview.cspSource,
-    scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(d.extensionUri, "dist", "webview.js")).toString(),
-    styleUri: webview.asWebviewUri(vscode.Uri.joinPath(d.extensionUri, "dist", "webview.css")).toString(),
+    scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(d.extensionUri, "dist", "main.webview.js")).toString(),
+    styleUri: webview.asWebviewUri(vscode.Uri.joinPath(d.extensionUri, "dist", "styles.css")).toString(),
     viewId,
     nonce: crypto.randomBytes(16).toString("hex"),
   });

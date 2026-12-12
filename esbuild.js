@@ -43,7 +43,10 @@ function configs({ production }) {
       bundle: true,
       outdir: "dist",
       outExtension: { ".js": ".webview.js" },
-      format: "iife",
+      // An ES module page: lazy() imports (model picker, diffs, cards) load as chunks on first use.
+      format: "esm",
+      splitting: true,
+      chunkNames: "webview-[hash]",
       platform: "browser",
       target: "es2020",
       sourcemap: production ? "external" : "linked",
@@ -51,6 +54,17 @@ function configs({ production }) {
       logLevel: "info",
     },
   };
+}
+
+/**
+ * Files that ship next to dist/extension.js as they are: the watchdog that
+ * agents load with --require. The Windows launcher exe is compiled into
+ * dist/ by native/launch/build.js (run by `npm run package`).
+ * @param {string} outDir
+ */
+function copyAssets(outDir) {
+  fs.mkdirSync(outDir, { recursive: true });
+  fs.copyFileSync(path.join(__dirname, "native", "watchdog", "agentWatchdog.cjs"), path.join(outDir, "agentWatchdog.cjs"));
 }
 
 /* Writes each build's metafile to dist/meta/<name>.json for size checks. */
@@ -68,7 +82,7 @@ const writeMeta = (name) => ({
 async function main() {
   const production = process.argv.includes("--production");
   const watch = process.argv.includes("--watch");
-  fs.mkdirSync(path.join(__dirname, "dist"), { recursive: true });
+  copyAssets(path.join(__dirname, "dist"));
   const contexts = await Promise.all(
     Object.entries(configs({ production })).map(([name, c]) =>
       esbuild.context({ ...c, metafile: true, plugins: [...(c.plugins ?? []), writeMeta(name)] }),
@@ -83,7 +97,7 @@ async function main() {
   }
 }
 
-module.exports = { configs };
+module.exports = { configs, copyAssets };
 
 if (require.main === module) {
   main().catch((e) => {

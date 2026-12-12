@@ -5,8 +5,8 @@
  *   node scripts/check-size.js            report; warn when over budget
  *   node scripts/check-size.js --strict   exit 1 when over budget
  *
- * Warn-only until the webview and host rewrites land; the integration
- * package switches CI to --strict.
+ * The webview entry is measured alone: its lazy chunks load on first use.
+ * Still warn-only: the host carries both ACP schema versions (about 500 KB).
  */
 "use strict";
 const fs = require("fs");
