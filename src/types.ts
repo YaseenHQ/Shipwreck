@@ -17,6 +17,8 @@ export interface AgentDescriptor {
   icon?: string;
   /** Sanitized icon as a data URI (data:image/svg+xml;base64,…). */
   iconSvg?: string;
+  /** Webview URI of the stored icon file; replaces iconSvg in the 0.2.0 view contract. */
+  iconUri?: string;
   /** True when iconSvg only uses currentColor/none/absent colors — safe to mask. */
   iconMono?: boolean;
   source: "registry" | "custom";
@@ -439,3 +441,8 @@ export type WebviewMessage =
   | { type: "mentionSearch"; query: string }
   | { type: "attachUris"; uris: string[] }
   | { type: "attach" };
+
+/* ---------- 0.2.0 contracts ---------- */
+
+export type { DomainEvent, Entry, EntryKey, ProtocolVersion } from "./protocol/domain";
+export type { AnyHostMsg, HostMsg, HostState, SliceName, TxOp, ViewMsg } from "./protocol/view";
