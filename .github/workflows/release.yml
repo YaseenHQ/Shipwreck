@@ -36,8 +36,13 @@ jobs:
           fi
 
       - run: npm run typecheck
+      # Each call fails when its architecture does not build, so no package ships without a launcher.
+      - name: Build the Windows launchers
+        run: node native/launch/build.js x64 && node native/launch/build.js arm64
       - run: npm test
       - run: npm run build
+      - name: Check the launchers are in dist
+        run: ls dist/shipwreck-launch-x64.exe dist/shipwreck-launch-arm64.exe
 
       - name: Package
         run: |

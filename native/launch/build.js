@@ -23,7 +23,8 @@ const outDir = outIdx >= 0 ? path.resolve(argv[outIdx + 1]) : path.join(root, "d
 const archs = argv.filter((a, i) => !a.startsWith("--") && (outIdx < 0 || i !== outIdx + 1));
 const targets = archs.length ? archs : ["x64", "arm64"];
 
-const has = (cmd) => cp.spawnSync(cmd, ["--version"], { stdio: "ignore", shell: false }).status === 0;
+/** Whether `cmd` runs; zig answers `zig version`, compilers `--version`. */
+const has = (cmd, args = ["--version"]) => cp.spawnSync(cmd, args, { stdio: "ignore", shell: false }).status === 0;
 
 function vcvarsall() {
   if (process.platform !== "win32") return undefined;
@@ -50,7 +51,7 @@ function buildMsvc(bat, arch, out) {
 
 function buildCross(arch, out) {
   const triple = arch === "arm64" ? "aarch64-windows-gnu" : "x86_64-windows-gnu";
-  if (has("zig")) {
+  if (has("zig", ["version"])) {
     return cp.spawnSync("zig", ["cc", "-target", triple, "-O2", "-municode", "-o", out, src], { stdio: "inherit" }).status === 0;
   }
   const gcc = arch === "arm64" ? "aarch64-w64-mingw32-gcc" : "x86_64-w64-mingw32-gcc";
