@@ -170,11 +170,12 @@ describe("AgentCatalog", () => {
   });
 
   it("describes versions, availability, checksums and compatibility ids", async () => {
+    const dupDir = join(root, "agents", "dup-v2-3.0.0");
     await state.update(INSTALLED_KEY, [
       { id: "native-bin", name: "Native Bin", version: "1.3.9", kind: "binary", command: "/x", args: [], installedAt: 0, verified: false },
-      { id: "dup-v2", name: "Dup (legacy ID)", version: "3.0.0", kind: "npx", command: "/n", args: [], installedAt: 0 },
+      { id: "dup-v2", name: "Dup (legacy ID)", version: "3.0.0", kind: "binary", installDir: dupDir, command: join(dupDir, "dup"), args: [], installedAt: 0 },
     ]);
-    const { catalog } = await setup(detectHost("linux", "x64", () => undefined));
+    const { catalog, installer } = await setup(detectHost("linux", "x64", () => undefined));
     const ds = catalog.descriptors();
     const d = (id: string) => ds.find((x) => x.id === id);
 
@@ -188,6 +189,8 @@ describe("AgentCatalog", () => {
     const after = catalog.descriptors();
     expect(after.some((x) => x.id === "dup-v2")).toBe(false);
     expect(after.find((x) => x.id === "dup")).toMatchObject({ installed: true });
+    // Threads saved under the compatibility id still launch.
+    expect((await installer.launch("dup-v2")).spec).toMatchObject({ agentId: "dup", command: join(dupDir, "dup") });
   });
 
   it("fetches icons only for the agents a view shows", async () => {

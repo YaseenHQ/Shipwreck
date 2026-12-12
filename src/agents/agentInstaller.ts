@@ -62,6 +62,8 @@ export interface InstallRecord extends InstalledAgentRecord {
   retired?: string[];
   /** Token of the launch confirmation the user accepted (see launchSafety). */
   launchAccepted?: string;
+  /** Compatibility ids this record moved from; threads may still name the agent by them. */
+  aliases?: string[];
 }
 
 export interface InstallProgress {
@@ -142,8 +144,10 @@ export class AgentInstaller {
     return this.o.state.get<InstallRecord[]>(INSTALLED_KEY, []);
   }
 
+  /** The record for `id`, or for the canonical id a compatibility id `id` was migrated to. */
   record(id: string): InstallRecord | undefined {
-    return this.records().find((r) => r.id === id);
+    const recs = this.records();
+    return recs.find((r) => r.id === id) ?? recs.find((r) => r.aliases?.includes(id));
   }
 
   private async put(rec: InstallRecord): Promise<void> {
@@ -159,7 +163,7 @@ export class AgentInstaller {
       const canonical = aliases.get(r.id);
       if (!canonical || recs.some((x) => x.id === canonical)) return r;
       changed = true;
-      return { ...r, id: canonical };
+      return { ...r, id: canonical, aliases: [...(r.aliases ?? []), r.id] };
     });
     if (!changed) return;
     await this.o.state.update(INSTALLED_KEY, next);
@@ -205,6 +209,7 @@ export class AgentInstaller {
    * new record; the record changes only on success.
    */
   install(id: string, o: { signal?: AbortSignal; onProgress?: (p: InstallProgress) => void; force?: boolean } = {}): Promise<InstallRecord> {
+    id = this.record(id)?.id ?? id;
     const running = this.inflight.get(id);
     if (running) return running;
     const job = this.doInstall(id, o).finally(() => {
@@ -245,6 +250,7 @@ export class AgentInstaller {
       (d) => strictlyWithin(this.o.agentsDir, d) && !samePath(d, final),
     );
     if (retired.length) rec.retired = retired;
+    if (prev?.aliases) rec.aliases = prev.aliases;
     await this.put(rec);
     return rec;
   }
@@ -372,7 +378,7 @@ export class AgentInstaller {
   async uninstall(id: string): Promise<void> {
     const rec = this.record(id);
     if (!rec) return;
-    await this.o.state.update(INSTALLED_KEY, this.records().filter((r) => r.id !== id));
+    await this.o.state.update(INSTALLED_KEY, this.records().filter((r) => r.id !== rec.id));
     for (const dir of [rec.installDir, ...(rec.retired ?? [])]) {
       if (dir && strictlyWithin(this.o.agentsDir, dir)) await rmQuiet(dir);
     }
@@ -397,7 +403,7 @@ export class AgentInstaller {
       // A 0.1.x record: launch it the old way this once, and preinstall in the background.
       const command = this.which(rec.command);
       if (!command) throw new Error(`${rec.command} was not found on PATH.`);
-      if (this.o.registry.agent(id) && !this.installing(id)) void this.install(id).catch(() => undefined);
+      if (this.o.registry.agent(rec.id) && !this.installing(rec.id)) void this.install(rec.id).catch(() => undefined);
       return { spec: spec(command), legacy: true };
     }
 
