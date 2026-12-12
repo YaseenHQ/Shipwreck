@@ -47,7 +47,7 @@ function bundle(name, contents, platform = "node", alias = {}) {
     target: "node20",
     outfile,
     logLevel: "error",
-    alias: { vscode: path.join(__dirname, "vscode-shim.js"), ...alias },
+    alias: { vscode: path.join(root, "test", "vscode-fake.ts"), ...alias },
   });
   return () => {
     delete require.cache[require.resolve(outfile)];
@@ -431,8 +431,8 @@ async function benchIde() {
 
 /* What the host posts when one view joins while others are open, and when a
    reply streams into one thread while other views show other threads. The
-   0.1.x controller answers a joining view's "ready" with a full snapshot to
-   every view; the view hub sends one init to the view that said hello. */
+   view hub sends one init to the view that said hello (0.1.2 sent a full
+   snapshot to every view; see bench/baseline-0.1.2.json). */
 async function benchHost() {
   const VIEWS = 4;
   const agents = Array.from({ length: 46 }, (_, i) => ({
@@ -442,33 +442,7 @@ async function benchHost() {
   const kb = (posts) => round(posts.reduce((n, p) => n + p.bytes, 0) / 1024);
   const settle = () => new Promise((r) => setTimeout(r, 30));
 
-  // 0.1.x controller, four bound views; the last one (re)loads and says "ready".
-  const { ChatController } = bundle("legacy-host", 'export { ChatController } from "./src/chatProvider";')();
-  const dir = fs.mkdtempSync(path.join(tmp, "host-"));
-  const state = new Map();
-  const context = {
-    globalState: { get: (k, d) => (state.has(k) ? state.get(k) : d), update: async (k, v) => void state.set(k, v), keys: () => [...state.keys()] },
-    globalStorageUri: { fsPath: dir },
-    extensionPath: root,
-    subscriptions: [],
-  };
-  const installer = { descriptors: () => agents, launchSpec: async () => { throw new Error("bench starts no agent"); } };
-  const legacy = new ChatController(context, {}, installer);
-  await legacy.init();
   let posts = [];
-  const handlers = [];
-  for (let i = 0; i < VIEWS; i++) {
-    legacy.bind({
-      postMessage: async (m) => posts.push({ view: i, type: m.type, bytes: JSON.stringify(m).length }) > 0,
-      onDidReceiveMessage: (cb) => ((handlers[i] = cb), { dispose() {} }),
-    });
-  }
-  await settle();
-  posts = [];
-  handlers[VIEWS - 1]({ type: "ready" });
-  await settle();
-  const legacyJoin = posts.filter((p) => p.type === "snapshot");
-  legacy.dispose();
 
   // View hub: three views joined, the fourth says hello.
   const { ViewHub, initialGlobalState, noThreadState } = bundle(
@@ -502,7 +476,6 @@ async function benchHost() {
     views: VIEWS,
     agents: agents.length,
     joinOneView: {
-      legacy: { fullStatePosts: legacyJoin.length, kb: kb(legacyJoin) },
       viewHub: { fullStatePosts: hubJoin.length, kb: kb(hubJoin) },
       target: { fullStatePosts: 1 },
     },

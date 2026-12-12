@@ -1,6 +1,6 @@
 /*
- * The "vscode" module for vitest (aliased in vitest.config.ts). Ported from
- * scripts/vscode-shim.js: only the surface host modules touch, no real VS Code.
+ * The "vscode" module for vitest (aliased in vitest.config.ts):
+ * only the surface host modules touch, no real VS Code.
  *
  * Tests steer it through `fake` instead of globals, and call `resetFake()`
  * in `beforeEach` when they change it.
