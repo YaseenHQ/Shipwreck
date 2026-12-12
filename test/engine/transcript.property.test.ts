@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import type { ContentBlock, DomainEvent, Entry, TxOp } from "../../src/protocol";
+import type { ContentBlock, DomainEvent, Entry, PlanBody, ToolContent, TxOp } from "../../src/protocol";
 import { Transcript, applyTxOps, entryKey } from "../../src/engine/transcript";
 
 const S = "s";
@@ -43,8 +43,8 @@ const event: fc.Arbitrary<DomainEvent> = fc.oneof(
     toolCallId: id,
     item: fc.oneof(
       block.map((content) => ({ type: "content" as const, content })),
-      fc.constant({ type: "terminal" as const, terminalId: "term" }),
-      fc.constant({
+      fc.constant<ToolContent>({ type: "terminal", terminalId: "term" }),
+      fc.constant<ToolContent>({
         type: "diff" as const,
         changes: [{ operation: "modify" as const, path: "/a" }],
         patch: { format: "git_patch" as const, text: "--- /a\n+++ /a\n-x\n+y\n+z" },
@@ -61,9 +61,9 @@ const event: fc.Arbitrary<DomainEvent> = fc.oneof(
     t: fc.constant("plan.upsert" as const),
     sessionId: fc.constant(S),
     planId: id,
-    body: fc.oneof(
-      fc.constant({ type: "markdown" as const, markdown: "# plan" }),
-      fc.constant({ type: "items" as const, items: [{ content: "a", priority: "high", status: "pending" }] }),
+    body: fc.constantFrom<PlanBody>(
+      { type: "markdown", markdown: "# plan" },
+      { type: "items", items: [{ content: "a", priority: "high", status: "pending" }] },
     ),
   }),
   fc.record({ t: fc.constant("plan.remove" as const), sessionId: fc.constant(S), planId: id }),
@@ -207,7 +207,7 @@ describe("transcript reducer", () => {
 
   it("applies upsert semantics: omitted keeps, null clears, an array replaces", () => {
     const tr = new Transcript({ now: () => 0 });
-    const parts = () => (tr.get("agent_message:a") as Extract<Entry, { kind: "agent_message" }>).parts;
+    const parts = () => (tr.get("agent_message:a") as Extract<Entry, { kind: "agent_message" | "agent_thought" }>).parts;
     tr.apply({ t: "message.upsert", sessionId: S, kind: "agent", messageId: "a", content: [text("x")] });
     expect(tr.apply({ t: "message.upsert", sessionId: S, kind: "agent", messageId: "a" })).toEqual([]);
     expect(parts()).toEqual([text("x")]);
