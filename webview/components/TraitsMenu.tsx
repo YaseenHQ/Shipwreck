@@ -233,7 +233,7 @@ export function TraitsMenu({
     }
   }
   return (
-    <Popover onClose={onClose} className="pop-list traits-menu" anchor={anchor} returnFocus={anchor}>
+    <Popover onClose={onClose} className="pop-list traits-menu" anchor={anchor} returnFocus={anchor} role="dialog" label="Options">
       {sections.map((s, i) => (
         <React.Fragment key={i}>
           {i > 0 && <div className="pop-sep" />}

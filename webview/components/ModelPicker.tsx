@@ -1,94 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { getPref, post, setPref } from "../store";
-import { useStoreSlice } from "../useStoreSlice";
+import { getPref, post, setPref, useStore } from "../store";
 import {
-  buildPickerAgents, currentModelName, favKey, FAVORITES_PREF, searchModels,
+  favKey, FAVORITES_PREF, searchModels,
   type Favorite, type PickerAgent, type PickerModel,
 } from "../modelCatalog";
 import { getComposerConfig } from "../configOptions";
 import { AgentLogo } from "./AgentLogo";
-import { Popover, PopHead, PopItem, Tooltip } from "./Popover";
-import { optionName } from "./TraitsMenu";
+import { Popover, PopHead, PopItem } from "./Popover";
 import {
-  IconChevronDown, IconChevronLeft, IconChevronRight, IconSearch,
-  IconSpinner, IconSquaresFour, IconStar,
+  IconChevronLeft, IconChevronRight, IconSearch, IconSquaresFour, IconStar,
 } from "../icons";
 
-const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform);
-export const PICKER_KBD = IS_MAC ? "⌘'" : "Ctrl+'";
-
-function usePickerAgents(): {
-  list: PickerAgent[];
-  activeAgentId?: string;
-} {
-  const { agents, agentModels, session, activeAgentId } = useStoreSlice((s) => ({
-    agents: s.agents,
-    agentModels: s.agentModels,
-    session: s.session,
-    activeAgentId: s.activeAgentId ?? undefined,
-  }));
-  const list = useMemo(
-    () => buildPickerAgents(agents, agentModels, session, activeAgentId),
-    [agents, agentModels, session, activeAgentId],
-  );
-  return { list, activeAgentId };
-}
-
-/* ---------- trigger ---------- */
-
-export const ModelPickerTrigger = React.memo(function ModelPickerTrigger({
-  open,
-  onToggle,
-  buttonRef,
-}: {
-  open: boolean;
-  onToggle: () => void;
-  buttonRef: React.RefObject<HTMLButtonElement>;
-}): React.JSX.Element | null {
-  const { agents, agentModels, session, activeAgentId, status } = useStoreSlice((s) => ({
-    agents: s.agents,
-    agentModels: s.agentModels,
-    session: s.session,
-    activeAgentId: s.activeAgentId ?? undefined,
-    status: s.connection.status,
-  }));
-  const pa = useMemo(() => {
-    const active = agents.find((a) => a.id === activeAgentId);
-    if (!active) return undefined;
-    return buildPickerAgents([{ ...active, installed: true }], agentModels, session, activeAgentId)[0];
-  }, [agents, agentModels, session, activeAgentId]);
-  if (!pa && !agents.some((a) => a.installed)) return null;
-  const model = currentModelName(pa);
-  const thought = getComposerConfig(session?.configOptions ?? [], false).primaryThought;
-  const effort = session?.agentId === activeAgentId && thought
-    ? optionName(thought)
-    : undefined;
-  const label = pa ? (model ?? pa.agent.name) : "Choose agent";
-  const aria = pa
-    ? `Agent and model: ${pa.agent.name}${model ? ` · ${model}` : ""}`
-    : "Choose agent";
-  return (
-    <Tooltip
-      label={pa ? `${pa.agent.name}${model ? ` · ${model}` : ""}` : "Choose agent"}
-      kbd={PICKER_KBD}
-      className="config-trigger mp-trigger-wrap"
-    >
-      <button
-        ref={buttonRef}
-        className="pill mp-trigger"
-        aria-label={aria}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        onClick={onToggle}
-      >
-        {status === "connecting" && <IconSpinner size={12} className="busy" />}
-        <span className="pill-label ellipsis">{label}</span>
-        {effort && <span className="mp-effort">{effort}</span>}
-        <IconChevronDown size={10} className="pill-caret" />
-      </button>
-    </Tooltip>
-  );
-});
+import { IS_MAC, usePickerAgents } from "./ModelPickerTrigger";
 
 type PickerView = { kind: "models"; agentId?: string } | { kind: "agents" };
 
@@ -161,7 +84,7 @@ export function ModelPicker({
   onBrowse: () => void;
 }): React.JSX.Element {
   const { list, activeAgentId } = usePickerAgents();
-  const { prefs, session } = useStoreSlice((s) => ({ prefs: s.prefs, session: s.session }));
+  const { prefs, session } = useStore("prefs", "session");
   const favorites = useMemo(() => getPref<Favorite[]>(FAVORITES_PREF, []), [prefs]);
   const activeAgent = list.find((pa) => pa.agent.id === activeAgentId);
   const homeAgentId = activeAgent?.agent.id ?? list[0]?.agent.id;
@@ -273,6 +196,8 @@ export function ModelPicker({
       anchor={anchor}
       returnFocus={anchor}
       autoFocusFirst={false}
+      role="dialog"
+      label="Model picker"
     >
       <div ref={menuRef} role="menu" aria-label={view.kind === "agents" ? "Switch agent" : `${shown?.agent.name ?? "Agent"} models`} onKeyDown={onKeyDown}>
         {view.kind === "agents" ? (
