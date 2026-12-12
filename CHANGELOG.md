@@ -1,5 +1,50 @@
 # Changelog
 
+## 0.2.0
+
+A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel rather than see: less waiting, fewer stray processes, and a chat that keeps up with long replies.
+
+**Agents start and stop on their own**
+
+- Nothing starts when VS Code starts. The picked agent starts when you click into the message box, or when you send with `shipwreck.prewarm` off. Shipwreck no longer opens test sessions with your other agents to read their models.
+- An agent with nothing to do stops after 10 idle minutes, or after 2 when none of its chats is on screen. Change this with `shipwreck.agents.idleShutdownMinutes`; `0` keeps agents running until you close the window. An agent that is working, waiting for you, or running a command is never stopped.
+- Closing the window stops every agent within about a second. On Windows each agent and everything it starts runs in one job, so no agent processes are left behind, even if VS Code crashes.
+- **Stop All Agents** stops them by hand.
+
+**Several chats at once**
+
+- **New Chat in Editor Tab** opens a chat in its own editor tab. Each tab runs its own turn, so two agents can work side by side.
+- The **Sessions** view lists every chat in the workspace and marks the ones that need your input, have unread replies, or are done. Pin, archive, mark done, delete, or open a session in a tab from its context menu.
+- A notification tells you when a chat you can't see needs input or has finished (`shipwreck.notifications`).
+- A message you send while the agent is working waits in a queue and goes out when the turn ends. 0.1.x refused it.
+- When an agent asks for permission, `Ctrl+Alt+Y` approves and `Ctrl+Alt+N` rejects.
+
+**Agents and the catalog**
+
+- ACP v2 is used with every agent that offers it, and v1 with the rest. The `shipwreck.acpV2` setting is gone.
+- Installed `npx` and `uvx` agents start directly instead of through `npx` or `uvx` on every launch, so they start faster.
+- The catalog is fetched when you open Shipwreck, not at startup, and icons load from disk instead of riding along with every update. Installed agents show an update badge; turn on `shipwreck.agents.autoUpdate` to update them when the picker opens.
+- **Sign Out of Agent** clears an agent's sign-in.
+
+**Chat and edits**
+
+- Long replies stream without lag: the chat draws only the messages near the screen, and code highlighting runs in small slices between frames.
+- The model picker, diffs, and heavier cards load the first time you use them, so the chat opens faster.
+- Changes tracking covers edits made through the editor, the agent, and terminal commands, and Undo works per file or per turn.
+- Threads are stored in a journal that only appends, so a crash can't lose earlier messages. Threads from 0.1.x are moved over the first time you open them.
+- `shipwreck.permissions.allowedCommands` lets agents run commands you trust, such as `npm test`, without asking.
+- The `vscode` MCP server reaches agents over HTTP or stdio (`shipwreck.ide.mcpTransport`).
+
+**Troubleshooting**
+
+- **Show Log** opens Shipwreck's log, and `shipwreck.trace` records ACP traffic in the ACP log. **Save ACP Trace…** writes that traffic to a file you can attach to a bug report.
+- **Export Chat as Markdown** saves the open chat.
+
+**Other changes**
+
+- "Implement with <agent>" above TODO comments is now `shipwreck.todoCodeLens`, off by default. `shipwreck.codeLens.todo` is gone.
+- Shipwreck needs VS Code 1.95 or later.
+
 ## 0.1.2
 
 Security fixes. Some of them change how Shipwreck behaves.

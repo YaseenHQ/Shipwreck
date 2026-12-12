@@ -2,7 +2,7 @@
 
 Shipwreck runs any [Agent Client Protocol](https://agentclientprotocol.com) (ACP) coding agent in one VS Code chat panel. Claude Code, ChatGPT Codex, OpenCode, Factory Droid, and other agents in the [ACP registry](https://agentclientprotocol.com/registry) all use the same chat, the same diffs etc.
 
-It works in VS Code, VSCodium, and should ideally work on other editors built on VS Code 1.85 or later. (if you're facing problems raise an issue, supporting PRs are nice too btw and does help me save a lot of time - but i do like to personally check as much as i can - atleast for most VSCode forks i have installed)
+It works in VS Code, VSCodium, and should ideally work on other editors built on VS Code 1.95 or later. (if you're facing problems raise an issue, supporting PRs are nice too btw and does help me save a lot of time - but i do like to personally check as much as i can - atleast for most VSCode forks i have installed)
 
 ## Install
 
@@ -17,10 +17,10 @@ code --install-extension shipwreck-<version>.vsix
 1. Open the Shipwreck chat view. It sits in the secondary side bar, or in the activity bar on editors without one.
 2. Click the **Agents** button in the view's title bar to open the agent catalog.
 3. Click **Install** on an agent. Shipwreck downloads it from the ACP registry. If the agent asks you to sign in, follow its prompt.
-4. Type a message and press Enter. The agent's tool calls, file reads, terminal commands, and edits stream into the chat as cards.
+4. Type a message and press Enter. The agent starts when you click into the message box (or when you send, with `shipwreck.prewarm` off), never when VS Code starts. The agent's tool calls, file reads, terminal commands, and edits stream into the chat as cards.
 5. When the turn ends, the **Changes** card lists every file the agent changed. Click **Review** to see the diffs, or **Undo** to put the files back the way they were before the turn.
 
-To add the current editor selection to the chat, press `Alt+K`. To focus the chat input, press `Ctrl+Alt+L` (`Cmd+Alt+L` on macOS).
+To add the current editor selection to the chat, press `Alt+K`. To focus the chat input, press `Ctrl+Alt+L` (`Cmd+Alt+L` on macOS). When an agent asks for permission, `Ctrl+Alt+Y` approves and `Ctrl+Alt+N` rejects.
 
 ## Features
 
@@ -32,7 +32,9 @@ To add the current editor selection to the chat, press `Alt+K`. To focus the cha
 - **Changes card with Review and Undo.** Shipwreck snapshots the workspace with Git at the start and end of each turn. The card lists every changed file, including files changed by terminal commands, and can undo the whole turn. Snapshots live in the extension's storage, never in your repository, so folders that are not Git repositories work too.
 - **Threads.** Each conversation is a thread with history. Threads can also list the connected agent's own sessions, so you can import a session you started outside VS Code.
 - **Agent handoff.** Switch agents in the middle of a thread. Shipwreck passes the conversation so far to the new agent as context, unless you turn that off.
-- **Prewarmed agents.** Shipwreck keeps a pool of agent processes and starts the last-used agent when VS Code starts, so the first message does not wait for the agent to launch.
+- **Several chats at once.** **Shipwreck: New Chat in Editor Tab** opens a chat in its own editor tab, and each tab runs its own turn while the others keep working. The **Sessions** view lists every chat and marks the ones that need your input, have unread replies, or are done. Pin, archive, mark done, or open a session in a tab from its context menu.
+- **Agents start when you need them and stop when you don't.** Nothing starts with VS Code. The picked agent starts when you click into the message box, and an agent with no work stops after `shipwreck.agents.idleShutdownMinutes` (10 by default). On Windows each agent and everything it starts runs in one job, so closing the window leaves no agent processes behind.
+- **Sign out, logs and traces.** **Sign Out of Agent** clears an agent's sign-in. **Save ACP Trace…** writes the ACP traffic to a file you can attach to a bug report, and **Show Log** opens Shipwreck's own log.
 - **IDE tools over MCP.** Agents get an MCP server named `vscode` with editor tools: diagnostics, open editors, selection, go to definition, references, hover, and symbols.
 - **Context from anywhere in the editor.** Add files, folders, selections, terminal output, and source control entries to the chat from their context menus, or mention a file with `@`.
 - **Active editor context.** The message box includes the active file or selection by default. Toggle its chip to exclude it for one message. File chips show problem counts and Git status. Use **Shipwreck: Add Symbol to Chat** to attach the enclosing symbol, or `Alt+K` for a selection.
@@ -47,12 +49,15 @@ Open them from the chat view's `...` menu, then **Settings**.
 | Setting | Default | Description |
 | --- | --- | --- |
 | `shipwreck.defaultAgent` | `""` | Agent to start with before you pick one, by registry ID or custom agent name. |
-| `shipwreck.prewarm` | `true` | Start your last agent when VS Code starts. |
+| `shipwreck.prewarm` | `true` | Start your agent when you click into the message box, so the first message doesn't wait for it. Off: the agent starts when you send. |
+| `shipwreck.agents.idleShutdownMinutes` | `10` | Stop an agent after this many idle minutes while one of its chats is on screen (2 minutes when none is). `0` keeps agents running until you close the window. An agent that is working, waiting for you, or running a command is never stopped. |
+| `shipwreck.agents.autoUpdate` | `false` | Update installed agents to the catalog's newest version when the agent picker opens. Off: an update badge shows instead. |
 | `shipwreck.customAgents` | `[]` | Custom agents to launch, as `{ name, command, args, env }` objects. User settings only. |
 | `shipwreck.mcpServers` | `{}` | MCP servers to give every agent, keyed by name. User settings only. |
 | `shipwreck.ideTools` | `true` | Give agents the `vscode` MCP server with editor tools. Applies to new chats. |
+| `shipwreck.ide.mcpTransport` | `auto` | How agents reach the `vscode` MCP server: `auto`, `http`, or `stdio`. Applies to new chats. |
 | `shipwreck.registryUrl` | Official registry URL | Where the agent catalog comes from. User settings only. |
-| `shipwreck.acpV2` | `false` | Offer the draft ACP v2 protocol to agents that support it. Applies when an agent next starts. (Its off by default as recommed by ACP docs, but i use it personally and its pretty decent, give it a shot.)|
+| `shipwreck.trace` | `off` | Record ACP traffic in the ACP log: `off`, `messages`, or `verbose`. |
 
 **Chat**
 
@@ -61,7 +66,8 @@ Open them from the chat view's `...` menu, then **Settings**.
 | `shipwreck.context.activeFile` | `true` | Include the active file or selection by default. Toggle the chip to exclude it for one message. Only `file:` editors are included. Problem text is limited to 20 errors or warnings, with 300 characters per diagnostic. |
 | `shipwreck.showCost` | `false` | Show the session's cost next to the context meter, when the agent reports it. |
 | `shipwreck.newChatShortcut` | `false` | Use `Ctrl+N` (`Cmd+N`) for New Chat while the chat has focus. |
-| `shipwreck.codeLens.todo` | `true` | Show "Implement with <agent>" above TODO and FIXME comments. |
+| `shipwreck.todoCodeLens` | `false` | Show "Implement with <agent>" above TODO and FIXME comments. |
+| `shipwreck.notifications` | `whenHidden` | When to notify you that a chat needs input or has finished: `whenHidden`, `always`, or `never`. |
 
 **Threads**
 
@@ -77,11 +83,12 @@ Open them from the chat view's `...` menu, then **Settings**.
 | Setting | Default | Description |
 | --- | --- | --- |
 | `shipwreck.autoApprovePermissions` | `never` | Answer permission requests for you: `never`, `allowOnce`, or `always`. User settings only. |
+| `shipwreck.permissions.allowedCommands` | `[]` | Command prefixes agents may run without asking, for example `npm test`. A chained command is allowed only when every part matches. |
 | `shipwreck.changeSnapshots` | `true` | Snapshot the workspace with Git at each turn so Changes can list and undo every change. |
 
 ## Compatibility
 
-Shipwreck uses ACP v1 by default. Turn on `shipwreck.acpV2` to try draft ACP v2 version and it (agent) that supports v2 then uses it, if there's an agent that only speaks v1 it keeps using v1. v2 is still a draft, so an agent update can change how it behaves. Turn the setting off to go back to v1. i personally like using v2 tho, but v1 could be more stable as thats what i built it on for the most part, v2 supprot was added later on.
+Shipwreck speaks ACP v1 and the draft ACP v2. It uses v2 with agents that offer it and v1 with the rest; there is no setting for this any more. v2 is still a draft, so an agent update can change how it behaves.
 
 On v2, agents read and write files and run commands themselves instead of through VS Code. Changes then relies on Git snapshots to list and undo what the agent changed etc. i'll work on seeing what i can do to improve on this laterr on.
 
@@ -94,17 +101,15 @@ Shipwreck collects no telemetry. Agents run on your machine as child processes o
 ```bash
 npm install
 npm run build     # or: npm run watch
-npm test          # extension checks against mock agents
+npm run lint      # type check and ESLint
+npm test          # unit and extension-host tests against scripted fake agents
+npm run bench     # performance numbers, compared with bench/baseline-0.1.2.json
 npm run package   # builds shipwreck-<version>.vsix
 ```
 
 Press `F5` (Run Extension) to open an Extension Development Host.
 
-`scripts/smoke-acp.js` runs the ACP handshake against a local agent:
-
-```bash
-node scripts/smoke-acp.js devin acp
-```
+`npm run package` also compiles the Windows launcher `dist/shipwreck-launch-<arch>.exe` with `node native/launch/build.js`. It needs MSVC, `zig`, or a mingw-w64 gcc, and skips an architecture it has no toolset for. Without the launcher, agents still run, and Shipwreck stops each agent's process tree with `taskkill`; only the launcher also cleans up after VS Code itself crashes.
 
 ## Releasing
 
