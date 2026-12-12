@@ -154,6 +154,11 @@ export class TurnRunner {
     const prev = this.state;
     this.state = e.state;
     if (e.state !== "idle") {
+      if (this.finishPending) {
+        // The agent finished the last turn and started another before our send was answered.
+        this.finishPending = false;
+        void this.finishTurn();
+      }
       if (!this.turn) {
         // Work the agent started on its own (or resumed): track its changes too.
         const t = this.d.target();
@@ -172,8 +177,8 @@ export class TurnRunner {
     if (notice) this.notice(notice.level, notice.text);
     this.outcome = e.stopReason === "error" || e.error ? "failed" : "done";
     this.d.changed();
-    if (this.inflight === 0) void this.finishTurn().then(() => this.drain());
-    else this.finishPending = true;
+    this.finishPending = this.inflight > 0;
+    if (!this.finishPending) void this.finishTurn().then(() => this.drain());
   }
 
   /* ---------- sending ---------- */

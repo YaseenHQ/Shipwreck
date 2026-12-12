@@ -101,6 +101,24 @@ describe("sending", () => {
     expect(t.reg.get("T")!.queue.items).toHaveLength(0);
   });
 
+  it("gives a turn the agent starts before the prompt's answer a fence of its own", async () => {
+    const changes = new FakeChanges();
+    const client = new FakeClient();
+    client.autoInsert = undefined;
+    const t = await harness({ changes }, client);
+    await t.reg.send("T", { text: "one" });
+    await settle();
+    t.state("running");
+    t.state("idle");
+    t.state("running");
+    await settle();
+    client.prompts[0].answer.resolve({ messageId: "agent-1" });
+    t.state("idle");
+    await settle();
+    expect(changes.calls.filter((c) => c.startsWith("begin"))).toHaveLength(2);
+    expect(changes.calls.filter((c) => c.startsWith("finish"))).toEqual(["finish turn1", "finish turn2"]);
+  });
+
   it("still records a turn's changes when the agent exits mid-turn", async () => {
     const changes = new FakeChanges();
     changes.files = [{ path: "/w/a.ts", operation: "modify", add: 1, del: 0, attribution: "session" }];
