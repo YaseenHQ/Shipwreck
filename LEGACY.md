@@ -15,3 +15,8 @@ replaces; nothing here is removed before its replacement is wired.
 | `shipwreck.codeLens.todo` setting (still read by `src/editorIntegration.ts`) | `shipwreck.todoCodeLens` (default off) | WP0 |
 | `"when": "false"` Command Palette entries for the commands declared in 0.2.0 | the commands' registrations | WP0 |
 | Webview bundle `format: "iife"` in `esbuild.js` | `format: "esm"` with `splitting: true`, together with `type="module"` on the script tag and the CSP in `src/host/html.ts`, and the preview harness | WP0 |
+| `legacyMessage`, `seedTerminals` and the `ready` post in `webview/store.ts`; the 0.1.x half of `webview/model.ts` (`legacyEntry`, `localBlob`, `lineDiffStats`, `sessionMeta`, `authMethodInfo`) | the 0.2.0 `init` / `state.patch` / `tx.*` / `term.*` / `result` messages, which the store already handles | WP3 |
+| `onPromptAck` in `webview/store.ts` and the composer's `sendPrompt` + `promptAccepted`/`promptRejected` flow | `request()` / `onResult()` with `result` by requestId | WP3 |
+| `State.session` as `SessionMeta` (with `busy`, flattened `ConfigOptionInfo`) read by the composer and model picker | the `session` slice (`SessionSlice`, `ConfigOption` groups) and `sessionState` | WP3 |
+| The `DiffView` text-pair renderer (`oldText`/`newText` diffs computed in the webview) | `PatchView` with patches from `blob.get` | WP3 |
+| `@phosphor-icons/react` devDependency (icons are inlined in `webview/icons.tsx`; `scripts/gen-notices.js` still reads its license for `media/icons/`) | none; keep the MIT notice for the inlined paths | WP3 |
