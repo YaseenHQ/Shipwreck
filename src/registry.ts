@@ -1,107 +1,59 @@
+/*
+ * 0.1.x registry API, kept for the 0.1.x controller until Phase C wires
+ * `AgentService`. It now sits on `RegistryStore`: activation makes at most
+ * one conditional request per 12 h (shared across windows) instead of a full
+ * fetch every time, and the platform pick knows musl and arm64 emulation.
+ */
+import * as path from "path";
 import * as vscode from "vscode";
-import { AgentDescriptor, DistributionKind } from "./types";
+import { currentHost, hostLabel, pickDistribution } from "./agents/platform";
+import type { RegistryAgent as Agent, RegistryBinaryTarget, RegistryDistribution as Distribution } from "./agents/registryDoc";
+import { DEFAULT_REGISTRY_URL as DEFAULT_URL, RegistryStore } from "./agents/registryStore";
 
-export const DEFAULT_REGISTRY_URL =
-  "https://cdn.agentclientprotocol.com/registry/v1/latest/registry.json";
+export const DEFAULT_REGISTRY_URL = DEFAULT_URL;
 
-export interface RegistryBinaryDist {
-  archive: string;
-  cmd: string;
-  args?: string[];
-  env?: Record<string, string>;
-  sha256?: string;
-}
-
-export interface RegistryDistribution {
-  npx?: { package: string; args?: string[]; env?: Record<string, string> };
-  uvx?: { package: string; args?: string[]; env?: Record<string, string> };
-  binary?: Record<string, RegistryBinaryDist>;
-}
-
-export interface RegistryAgent {
-  id: string;
-  name: string;
-  version?: string;
-  description?: string;
-  repository?: string;
-  website?: string;
-  authors?: string[];
-  license?: string;
-  icon?: string;
-  distribution?: RegistryDistribution;
-}
-
-interface RegistryDocument {
-  version: string;
-  agents: RegistryAgent[];
-}
+export type RegistryBinaryDist = RegistryBinaryTarget;
+export type RegistryDistribution = Distribution;
+export type RegistryAgent = Agent;
 
 /** Current platform key as used by the registry's binary distribution map. */
 export function platformKey(): string {
-  const os =
-    process.platform === "win32"
-      ? "windows"
-      : process.platform === "darwin"
-        ? "darwin"
-        : "linux";
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  return `${os}-${arch}`;
+  return hostLabel(currentHost());
 }
 
 export class RegistryService {
-  private doc: RegistryDocument | undefined;
-  private readonly cacheFile: vscode.Uri;
+  private readonly store: RegistryStore;
   private readonly onDidChangeEmitter = new vscode.EventEmitter<void>();
   readonly onDidChange = this.onDidChangeEmitter.event;
 
-  constructor(private readonly context: vscode.ExtensionContext) {
-    this.cacheFile = vscode.Uri.joinPath(context.globalStorageUri, "registry-cache.json");
+  constructor(context: vscode.ExtensionContext) {
+    this.store = new RegistryStore({
+      dir: path.join(context.globalStorageUri.fsPath, "registry"),
+      url: () => vscode.workspace.getConfiguration("shipwreck").get<string>("registryUrl") || DEFAULT_REGISTRY_URL,
+    });
+    this.store.onDidChange(() => this.onDidChangeEmitter.fire());
   }
 
-  private get url(): string {
-    return (
-      vscode.workspace.getConfiguration("shipwreck").get<string>("registryUrl") ||
-      DEFAULT_REGISTRY_URL
-    );
+  /** Load the disk cache, then revalidate in the background when it is older than 12 h. */
+  init(): Promise<void> {
+    if (this.store.agents().length) this.onDidChangeEmitter.fire();
+    void this.store.revalidate("view");
+    return Promise.resolve();
   }
 
-  /** Load from disk cache, then refresh from network in the background. */
-  async init(): Promise<void> {
-    try {
-      const raw = await vscode.workspace.fs.readFile(this.cacheFile);
-      this.doc = JSON.parse(Buffer.from(raw).toString("utf8"));
-      this.onDidChangeEmitter.fire();
-    } catch {
-      /* no cache yet */
-    }
-    void this.refresh().catch(() => undefined);
-  }
-
+  /** Revalidate now; throws only when there is no catalog at all. */
   async refresh(): Promise<void> {
-    try {
-      const res = await fetch(this.url, { headers: { accept: "application/json" } });
-      if (!res.ok) throw new Error(`Registry request failed: HTTP ${res.status}`);
-      const doc = (await res.json()) as RegistryDocument;
-      if (!doc || !Array.isArray(doc.agents)) throw new Error("Invalid registry document");
-      this.doc = doc;
-      await vscode.workspace.fs.createDirectory(this.context.globalStorageUri);
-      await vscode.workspace.fs.writeFile(this.cacheFile, Buffer.from(JSON.stringify(doc), "utf8"));
-      this.onDidChangeEmitter.fire();
-    } catch (err) {
-      if (!this.doc) {
-        throw err instanceof Error ? err : new Error(String(err));
-      }
-      // Keep serving stale cache; surface a soft warning only.
-      console.warn("[acp] registry refresh failed, using cache", err);
-    }
+    await this.store.revalidate("force");
+    const status = this.store.status();
+    if (status.error && !status.hasCatalog) throw new Error(status.error);
   }
 
   agents(): RegistryAgent[] {
-    return this.doc?.agents ?? [];
+    return this.store.agents();
   }
 
   agent(id: string): RegistryAgent | undefined {
-    return this.doc?.agents.find((a) => a.id === id);
+    return this.store.agent(id);
   }
 
   /** Pick the best distribution descriptor for this platform. */
@@ -110,15 +62,10 @@ export class RegistryService {
     | { kind: "uvx"; package: string; args?: string[]; env?: Record<string, string> }
     | { kind: "binary"; dist: RegistryBinaryDist }
     | undefined {
-    const d = agent.distribution;
-    if (!d) return undefined;
-    if (d.binary) {
-      const bin = d.binary[platformKey()];
-      if (bin) return { kind: "binary", dist: bin };
-    }
-    if (d.npx) return { kind: "npx", ...d.npx };
-    if (d.uvx) return { kind: "uvx", ...d.uvx };
-    return undefined;
+    const pick = pickDistribution(agent, currentHost());
+    if (pick.kind === "none") return undefined;
+    if (pick.kind === "binary") return { kind: "binary", dist: pick.target };
+    return pick;
   }
 
   requires(agent: RegistryAgent): "node" | "uv" | null {

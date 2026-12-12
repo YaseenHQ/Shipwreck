@@ -1,10 +1,10 @@
 import * as vscode from "vscode";
 import * as path from "path";
 import * as fs from "fs/promises";
-import * as crypto from "crypto";
-import * as https from "https";
-import { spawnSync } from "child_process";
 import { findOnPath } from "./acp/process";
+import { download } from "./agents/download";
+import { extract } from "./agents/extract";
+import { renameWithRetry, rmQuiet } from "./agents/util";
 import { RegistryAgent, RegistryService, platformKey } from "./registry";
 import { IconService } from "./icons";
 import { isDirectChild, isInside } from "./paths";
@@ -303,85 +303,29 @@ export class Installer {
 
   private async downloadAndExtract(
     agent: RegistryAgent,
-    dist: { archive: string; sha256?: string },
+    dist: { archive: string; cmd: string; sha256?: string },
     destDir: string,
     progress?: vscode.Progress<{ message?: string }>,
   ): Promise<void> {
-    const archivePath = path.join(destDir, path.basename(new URL(dist.archive).pathname));
-    await fs.mkdir(destDir, { recursive: true });
-
-    await download(dist.archive, archivePath);
-
-    if (dist.sha256) {
-      progress?.report({ message: "Verifying checksum…" });
-      const hash = crypto.createHash("sha256");
-      hash.update(await fs.readFile(archivePath));
-      const digest = hash.digest("hex");
-      if (digest.toLowerCase() !== dist.sha256.toLowerCase()) {
-        await fs.rm(archivePath, { force: true });
-        throw new Error(
-          `Checksum mismatch for ${agent.name}: expected ${dist.sha256}, got ${digest}.`,
-        );
-      }
-    }
-
-    progress?.report({ message: "Extracting…" });
-    await extractArchive(archivePath, destDir);
-    await fs.rm(archivePath, { force: true }).catch(() => undefined);
-  }
-}
-
-function download(url: string, dest: string, redirects = 5): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (new URL(url).protocol !== "https:") return reject(new Error(`Refusing to download over a non-HTTPS URL: ${url}`));
-    const req = https.get(url, { headers: { "user-agent": "vscode-acp-client" } }, (res) => {
-      if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        res.resume();
-        if (redirects <= 0) return reject(new Error("Too many redirects"));
-        const next = new URL(res.headers.location, url).toString();
-        return resolve(download(next, dest, redirects - 1));
-      }
-      if (res.statusCode !== 200) {
-        res.resume();
-        return reject(new Error(`HTTP ${res.statusCode} downloading ${url}`));
-      }
-      const file = require("fs").createWriteStream(dest) as import("fs").WriteStream;
-      res.pipe(file);
-      file.on("finish", () => file.close(() => resolve()));
-      file.on("error", reject);
+    // Streamed, hashed and staged by the 0.2.0 pipeline: no spawnSync, no partial folder on failure.
+    const dl = await download({
+      url: dist.archive,
+      dir: path.join(this.agentsDir(), ".tmp"),
+      name: path.basename(destDir),
+      sha256: dist.sha256?.toLowerCase(),
+    }).catch((e: unknown) => {
+      throw new Error(`${agent.name}: ${e instanceof Error ? e.message : String(e)}`);
     });
-    req.on("error", reject);
-  });
-}
-
-/**
- * Extract a .zip / .tar.gz / .tgz archive. Uses the system tar (bsdtar on
- * Windows 10+, which also extracts zip) and falls back to PowerShell for zip.
- */
-async function extractArchive(archive: string, destDir: string): Promise<void> {
-  const isZip = archive.toLowerCase().endsWith(".zip");
-  const tar = findOnPath("tar");
-  const args = isZip
-    ? ["-xf", archive, "-C", destDir]
-    : ["-xzf", archive, "-C", destDir];
-  const r = tar ? spawnSync(tar, args, { stdio: "pipe" }) : undefined;
-  if (r?.status === 0) return;
-
-  const powershell = isZip && process.platform === "win32" ? findOnPath("powershell") : undefined;
-  if (powershell) {
-    const ps = spawnSync(
-      powershell,
-      [
-        "-NoProfile",
-        "-NonInteractive",
-        "-Command",
-        `Expand-Archive -LiteralPath ${JSON.stringify(archive)} -DestinationPath ${JSON.stringify(destDir)} -Force`,
-      ],
-      { stdio: "pipe" },
-    );
-    if (ps.status === 0) return;
+    const staging = `${destDir}.staging`;
+    try {
+      progress?.report({ message: "Extracting…" });
+      await rmQuiet(staging);
+      await extract(dl.file, staging, { cmd: dist.cmd });
+      await rmQuiet(destDir);
+      await renameWithRetry(staging, destDir);
+    } finally {
+      await rmQuiet(dl.file);
+      await rmQuiet(staging);
+    }
   }
-  throw new Error(
-    `Failed to extract ${archive}: ${r ? r.stderr?.toString() || r.error?.message || "unknown error" : "tar was not found on PATH"}`,
-  );
 }

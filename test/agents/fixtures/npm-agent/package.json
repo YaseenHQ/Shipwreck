@@ -1,0 +1,7 @@
+{
+  "name": "shipwreck-fixture-agent",
+  "version": "1.0.0",
+  "description": "Minimal stdio agent for install and launch tests: answers initialize, exits on EOF.",
+  "license": "GPL-3.0-or-later",
+  "bin": { "shipwreck-fixture-agent": "agent.js" }
+}

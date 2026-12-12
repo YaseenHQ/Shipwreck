@@ -1,0 +1,115 @@
+{
+  "version": "1.0.0",
+  "agents": [
+    {
+      "id": "native-bin",
+      "name": "Native Bin",
+      "version": "1.4.0",
+      "description": "Binary for every platform key, musl included",
+      "license": "MIT",
+      "license_url": "https://example.com/native-bin/LICENSE",
+      "icon": "https://example.com/icons/native-bin.svg",
+      "distribution": {
+        "binary": {
+          "darwin-aarch64": { "archive": "https://example.com/nb/darwin-arm64.tar.gz", "cmd": "./nb", "args": ["acp"], "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+          "darwin-x86_64": { "archive": "https://example.com/nb/darwin-x64.tar.gz", "cmd": "./nb", "args": ["acp"] },
+          "linux-aarch64": { "archive": "https://example.com/nb/linux-arm64.tar.gz", "cmd": "./nb", "args": ["acp"] },
+          "linux-x86_64": { "archive": "https://example.com/nb/linux-x64.tar.gz", "cmd": "./nb", "args": ["acp"] },
+          "linux-aarch64-musl": { "archive": "https://example.com/nb/linux-arm64-musl.tar.gz", "cmd": "./nb", "args": ["acp"] },
+          "linux-x86_64-musl": { "archive": "https://example.com/nb/linux-x64-musl.tar.gz", "cmd": "./nb", "args": ["acp"] },
+          "windows-aarch64": { "archive": "https://example.com/nb/windows-arm64.zip", "cmd": "./nb.exe", "args": ["acp"] },
+          "windows-x86_64": { "archive": "https://example.com/nb/windows-x64.zip", "cmd": "./nb.exe", "args": ["acp"] }
+        }
+      }
+    },
+    {
+      "id": "glibc-only",
+      "name": "Glibc Only",
+      "version": "2.0.1",
+      "description": "Glibc binaries plus an npm package",
+      "license_url": "https://example.com/glibc-only/LICENSE",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": { "archive": "https://example.com/go/linux-x64.tar.bz2", "cmd": "./dist/go" },
+          "linux-aarch64": { "archive": "https://example.com/go/linux-arm64.tar.bz2", "cmd": "./dist/go" },
+          "darwin-aarch64": { "archive": "https://example.com/go/darwin-arm64.tar.gz", "cmd": "./dist/go" },
+          "windows-x86_64": { "archive": "https://example.com/go/windows-x64.zip", "cmd": "./dist/go.exe" }
+        },
+        "npx": { "package": "@example/glibc-only@2.0.1", "args": ["--acp"] }
+      }
+    },
+    {
+      "id": "x64-only",
+      "name": "X64 Only",
+      "version": "0.9.0",
+      "description": "x86_64 builds only",
+      "distribution": {
+        "binary": {
+          "windows-x86_64": { "archive": "https://example.com/x/windows.zip", "cmd": "./x.exe" },
+          "darwin-x86_64": { "archive": "https://example.com/x/darwin.tar.gz", "cmd": "./x" },
+          "linux-x86_64": { "archive": "https://example.com/x/linux.tar.gz", "cmd": "./x" }
+        }
+      }
+    },
+    {
+      "id": "npm-agent",
+      "name": "Npm Agent",
+      "version": "0.37.0",
+      "description": "npm package that turns off its own updater",
+      "distribution": {
+        "npx": { "package": "@example/npm-agent@0.37.0", "args": ["--acp"], "env": { "EXAMPLE_DISABLE_AUTO_UPDATE": "1" } }
+      }
+    },
+    {
+      "id": "py-at",
+      "name": "Py At",
+      "version": "0.1.44",
+      "description": "uv package pinned with @",
+      "distribution": { "uvx": { "package": "py-at@0.1.44", "args": ["acp"] } }
+    },
+    {
+      "id": "py-eq",
+      "name": "Py Eq",
+      "version": "0.10.66",
+      "description": "uv package pinned with ==",
+      "distribution": { "uvx": { "package": "py-eq==0.10.66", "args": ["-x"] } }
+    },
+    {
+      "id": "query-url",
+      "name": "Query Url",
+      "version": "1.4.28",
+      "description": "Raw executables behind a query-string URL",
+      "distribution": {
+        "binary": {
+          "linux-x86_64": { "archive": "https://example.com/download/?channel=x&file=agent-linux", "cmd": "./agent", "args": ["acp"] },
+          "windows-x86_64": { "archive": "https://example.com/download/?channel=x&file=agent.exe", "cmd": "./agent.exe", "args": ["acp"] }
+        }
+      }
+    },
+    {
+      "id": "dup",
+      "name": "Dup",
+      "version": "3.0.0",
+      "description": "Canonical entry",
+      "distribution": { "npx": { "package": "dup@3.0.0" } }
+    },
+    {
+      "id": "dup-v2",
+      "name": "Dup (legacy ID)",
+      "version": "3.0.0",
+      "description": "Compatibility copy of dup",
+      "distribution": { "npx": { "package": "dup@3.0.0" } }
+    },
+    { "id": "no-dist", "name": "No Dist", "version": "1.0.0", "description": "missing distribution" },
+    { "id": "../escape", "name": "Escape", "version": "1.0.0", "distribution": { "npx": { "package": "x@1.0.0" } } },
+    { "id": "dotdot", "name": "Dot Dot", "version": "..", "distribution": { "npx": { "package": "x@1.0.0" } } },
+    {
+      "id": "plain-http",
+      "name": "Plain Http",
+      "version": "1.0.0",
+      "distribution": { "binary": { "linux-x86_64": { "archive": "http://example.com/a.tar.gz", "cmd": "./a" } } }
+    },
+    { "id": "native-bin", "name": "Duplicate id", "version": "9.9.9", "distribution": { "npx": { "package": "y@9.9.9" } } }
+  ],
+  "extensions": []
+}
