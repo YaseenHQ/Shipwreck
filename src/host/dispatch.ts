@@ -266,7 +266,6 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
         await vscode.commands.executeCommand(msg.command);
         return undefined;
 
-      case "ready":
       case "hello":
       case "tx.resync":
       case "tx.page":

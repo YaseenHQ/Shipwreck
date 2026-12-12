@@ -3,8 +3,8 @@ import { join } from "node:path";
 import { transformSync } from "esbuild";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type {
+  ChatAction,
   AgentClient,
-  AnyHostMsg,
   AgentLauncher,
   BackgroundItem,
   Clock,
@@ -22,7 +22,7 @@ import type {
   TxOp,
   ViewMsg,
 } from "../../src/protocol";
-import type { AgentDescriptor, HostMessage, WebviewMessage } from "../../src/types";
+import type { AgentDescriptor } from "../../src/types";
 import { FakeClock } from "../helpers/fakeClock";
 
 /* One sample per discriminant value: adding a variant without a sample fails to compile. */
@@ -185,7 +185,7 @@ const state: HostState = {
   editor: { enabled: true },
 };
 
-type NewViewMsg = Exclude<ViewMsg, WebviewMessage & { requestId?: string; threadId?: string }>;
+type NewViewMsg = Exclude<ViewMsg, ChatAction & { requestId?: string; threadId?: string }>;
 const viewMsgs: Samples<NewViewMsg, "type"> = {
   hello: { type: "hello", protocol: 2, viewId: "v" },
   "tx.resync": { type: "tx.resync", threadId: "t", fromRev: 3 },
@@ -266,9 +266,6 @@ describe("contracts v1", () => {
 
   it("stays compatible with the legacy shapes it replaces", () => {
     expectTypeOf<AgentDescriptor["iconUri"]>().toEqualTypeOf<string | undefined>();
-    // Legacy messages stay valid in both directions until Phase C.
-    expectTypeOf<WebviewMessage>().toMatchTypeOf<ViewMsg>();
-    expectTypeOf<HostMessage>().toMatchTypeOf<AnyHostMsg>();
     // v2 prompt means "inserted": it resolves with a messageId, not a stop reason.
     expectTypeOf<Awaited<ReturnType<AgentClient["prompt"]>>>().toEqualTypeOf<{ messageId: string }>();
     expectTypeOf<Parameters<AgentLauncher["launch"]>[0]>().toEqualTypeOf<LaunchSpec>();

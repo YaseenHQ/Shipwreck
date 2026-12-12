@@ -21,7 +21,6 @@ import type {
   ChatEntry,
   ConnectionStatus,
   EditorContext,
-  HostMessage as LegacyHostMessage,
   MentionResult,
   SessionMeta,
   SessionSummary,
@@ -31,7 +30,7 @@ import type {
 } from "../src/types";
 import type { BackgroundItem, BlobRef, Entry, EntryKey, ProtocolVersion, QueueItem, SessionState } from "../src/protocol/domain";
 import type { HostMsg, HostState, SliceName, TxOp, ViewMsg } from "../src/protocol/view";
-import { authMethodInfo, legacyEntry, LOCAL_BLOB_PREFIX, localBlob, sessionMeta, type BlobValue, type ViewEntry } from "./model";
+import { authMethodInfo, sessionMeta, type BlobValue, type ViewEntry } from "./model";
 
 /* ================= host bridge ================= */
 
@@ -476,22 +475,15 @@ export function request(msg: ViewMsg & { requestId?: string }): Promise<RequestR
   });
 }
 
-/** 0.1.x name: resolves once the host accepts or rejects a sendPrompt carrying requestId. */
-export function onPromptAck(requestId: string, cb: (ok: boolean, reason?: string) => void): () => void {
-  return onResult(requestId, (r) => cb(r.ok, r.error));
-}
-
 /* ---------- blobs ---------- */
 
 const blobs = new Map<string, BlobValue>();
 const blobRequests = new Map<string, Promise<BlobValue>>();
 
-/** Out-of-line content: diff bodies from the host, or 0.1.x inline diffs kept here. */
+/** Out-of-line content: diff bodies from the host. */
 export function getBlob(ref: BlobRef): Promise<BlobValue> {
-  const local = localBlob(ref) ?? blobs.get(ref.id);
-  if (local) return Promise.resolve(local);
-  // A 0.1.x diff dropped from the local store: the host has no copy to ask for.
-  if (ref.id.startsWith(LOCAL_BLOB_PREFIX)) return Promise.reject(new Error("This diff is no longer available."));
+  const have = blobs.get(ref.id);
+  if (have) return Promise.resolve(have);
   let p = blobRequests.get(ref.id);
   if (!p) {
     p = request({ type: "blob.get", ref, requestId: newRequestId() }).then((r) => {
@@ -658,171 +650,39 @@ function hostMessage(m: HostMsg): void {
     case "notice":
       notice(m.level, m.text, m.action);
       return;
-  }
-}
-
-/* ================= 0.1.x messages ================= */
-
-/* 0.1.x tool calls carry terminal output inline; it seeds the terminal until a snapshot arrives. */
-function seedTerminals(entries: readonly ChatEntry[]): void {
-  for (const e of entries) {
-    if (e.kind !== "tool") continue;
-    for (const c of e.tool.content ?? []) {
-      if (c.type !== "terminal" || c.output === undefined || terminals.has(c.terminalId)) continue;
-      putTerminal({
-        ...emptyTerminal(c.terminalId),
-        output: c.output,
-        truncated: !!c.truncated,
-        exit: c.exitStatus ? { code: c.exitStatus.exitCode, signal: c.exitStatus.signal } : undefined,
-      });
-    }
-  }
-}
-
-function legacyMessage(m: LegacyHostMessage): void {
-  const t = transcript(LEGACY_THREAD);
-  switch (m.type) {
-    case "terminalOutput": {
-      const prev = terminals.get(m.terminalId);
-      putTerminal({
-        ...(prev ?? emptyTerminal(m.terminalId)),
-        output: m.output,
-        start: 0,
-        truncated: m.truncated,
-        exit: m.exitStatus ? { code: m.exitStatus.exitCode, signal: m.exitStatus.signal } : undefined,
-        live: m.live,
-      });
+    case "ui":
+      // App and the composer listen for these.
+      window.dispatchEvent(new CustomEvent(UI_EVENT, { detail: m.action }));
+      return;
+    case "attach": {
+      const have = new Set(state.attachments.map((a) => a.uri));
+      set("attachments", [...state.attachments, ...m.attachments.filter((a) => !have.has(a.uri))]);
       return;
     }
-    case "snapshot": {
-      const p = m.payload;
-      patch({
-        agents: p.agents,
-        activeAgentId: p.activeAgentId ?? null,
-        connection: p.connection,
-        authMethods: p.authMethods ?? [],
-        session: p.session ?? null,
-        threads: p.threads ?? [],
-        nativeSessions: p.nativeSessions ?? [],
-        activeThreadId: p.activeThreadId,
-        threadsScope: p.threadsScope ?? "workspace",
-        threadsImport: p.threadsImport ?? true,
-        showCost: p.showCost ?? false,
-        pendingAgentId: p.pendingAgentId,
-        canLoadSession: p.canLoadSession,
-        canListSessions: p.canListSessions,
-        promptCapabilities: p.promptCapabilities,
-        workspace: p.workspace,
-        prefs: p.prefs ?? {},
-        activity: p.activity ?? state.activity,
-        agentModels: p.agentModels ?? state.agentModels,
-      });
-      setSessionState(p.session?.busy ? "running" : "idle");
-      if (p.entries) {
-        seedTerminals(p.entries);
-        reset(t, p.entries.map(legacyEntry), false, -1);
-      }
-      set("ready", true);
-      return;
-    }
-    case "session":
-      set("session", m.session);
-      setSessionState(m.session?.busy ? "running" : "idle");
-      return;
-    case "entryUpsert":
-      seedTerminals([m.entry]);
-      applyOps(t, [{ op: "upsert", entry: legacyEntry(m.entry) }]);
-      return;
-    case "entriesReplace":
-      seedTerminals(m.entries);
-      reset(t, m.entries.map(legacyEntry), false, -1);
-      return;
-    case "entryAppend":
-      applyOps(t, [{ op: "append", key: m.entryId, part: m.partIndex, text: m.text }]);
-      return;
-    case "threadActivity":
-      set("activity", m.activity);
-      return;
-    case "agentModels":
-      set("agentModels", m.agentModels);
-      return;
-    case "agents":
-      patch({
-        agents: m.agents,
-        activeAgentId: m.activeAgentId === undefined ? state.activeAgentId : m.activeAgentId,
-        nativeSessions:
-          m.activeAgentId === undefined || m.activeAgentId === state.activeAgentId ? state.nativeSessions : [],
-      });
-      return;
-    case "threads":
-      patch({ threads: m.threads, activeThreadId: m.activeThreadId ?? state.activeThreadId });
-      return;
-    case "nativeSessions":
-      if (m.agentId === state.activeAgentId) set("nativeSessions", m.sessions);
-      return;
-    case "busy":
-      if (state.session && state.session.sessionId === m.sessionId) {
-        set("session", { ...state.session, busy: m.busy });
-        setSessionState(m.busy ? "running" : "idle");
-      }
-      return;
-    case "toast":
-      notice(m.level, m.text);
-      return;
-    case "attachment":
-      set("attachments", [...state.attachments, m.attachment]);
-      return;
-    case "focusComposer":
-      window.dispatchEvent(new CustomEvent("acp:focus-composer"));
-      return;
-    case "connection":
-      set("connection", { status: m.status, detail: m.detail, protocol: state.connection.protocol });
-      return;
-    case "workspace":
-      set("workspace", m.workspace);
-      return;
-    case "editorContext":
-      patch({ editorContext: m.context, editorContextEnabled: m.enabled });
-      return;
     case "fileContext":
       set(
         "attachments",
         state.attachments.map((a) => (a.uri === m.uri ? { ...a, fileContext: m.context } : a)),
       );
       return;
-    case "mentionResults":
+    case "mentions":
       set("mentionResults", m.results);
-      return;
-    case "promptAccepted":
-      settle(m.requestId, { ok: true });
-      return;
-    case "promptRejected":
-      settle(m.requestId, { ok: false, error: m.reason });
-      return;
-    case "openCatalog":
-    case "openHistory":
-    case "closeView":
-      // Routing messages; App listens for them.
       return;
   }
 }
 
-const HOST_TYPES = new Set<string>([
-  "init",
-  "state.patch",
-  "tx.ops",
-  "tx.reset",
-  "tx.page",
-  "term.append",
-  "term.state",
-  "result",
-  "notice",
-]);
+/** Window event carrying a host `ui` action (`openCatalog`, `openHistory`, `closeView`, `focusComposer`). */
+export const UI_EVENT = "shipwreck:ui";
 
-export function handleHostMessage(m: HostMsg | LegacyHostMessage): void {
+export function onUiAction(cb: (action: Extract<HostMsg, { type: "ui" }>["action"]) => void): () => void {
+  const h = (e: Event) => cb((e as CustomEvent).detail);
+  window.addEventListener(UI_EVENT, h);
+  return () => window.removeEventListener(UI_EVENT, h);
+}
+
+export function handleHostMessage(m: HostMsg): void {
   if (!m || typeof m !== "object" || typeof m.type !== "string") return;
-  if (HOST_TYPES.has(m.type)) hostMessage(m as HostMsg);
-  else legacyMessage(m as LegacyHostMessage);
+  hostMessage(m);
 }
 
 /* ================= local actions ================= */
@@ -990,13 +850,10 @@ export function useTerminal(id: string): TerminalView | undefined {
 /* ================= start ================= */
 
 function startView(): void {
-  const saved = api.getState() as { viewId?: string } | undefined;
-  viewId = saved?.viewId ?? `view-${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`;
-  api.setState({ ...(saved ?? {}), viewId });
-  window.addEventListener("message", (e: MessageEvent) => handleHostMessage(e.data as HostMsg | LegacyHostMessage));
-  // A 0.2.0 host answers hello with init; a 0.1.x host only knows ready.
+  // The host names the view in the page; its init answers only that name.
+  viewId = document.body.dataset.viewId ?? `view-${Math.random().toString(36).slice(2)}`;
+  window.addEventListener("message", (e: MessageEvent) => handleHostMessage(e.data as HostMsg));
   post({ type: "hello", protocol: 2, viewId });
-  post({ type: "ready" });
 }
 
 startView();

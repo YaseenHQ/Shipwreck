@@ -1,6 +1,6 @@
 import fc from "fast-check";
 import { describe, expect, it, vi } from "vitest";
-import type { AnyHostMsg, Entry, HostMsg, Part, TxOp } from "../../src/protocol";
+import type { Entry, HostMsg, Part, TxOp } from "../../src/protocol";
 import { initialGlobalState, noThreadState } from "../../src/host/hostState";
 import { FRAME_MS, ViewHub, type HubSource, type ViewHandler } from "../../src/host/viewHub";
 import { FakeClock } from "../helpers/fakeClock";
@@ -54,12 +54,12 @@ class Source implements HubSource {
 
 /** A webview: records what it got and folds the transcript the way a client must. */
 class View {
-  readonly got: AnyHostMsg[] = [];
+  readonly got: HostMsg[] = [];
   thread: string | undefined;
   entries: Entry[] = [];
   rev = -1;
   gaps = 0;
-  post = async (m: AnyHostMsg) => {
+  post = async (m: HostMsg) => {
     this.got.push(m);
     const msg = m as HostMsg;
     if (msg.type === "init") {

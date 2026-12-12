@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { AnyHostMsg, BlobRef, Disposable, Entry, HostMsg, TxOp, ViewMsg } from "../../src/protocol";
+import type { BlobRef, Disposable, Entry, HostMsg, TxOp, ViewMsg } from "../../src/protocol";
 import { HostController, type SessionsPort } from "../../src/host/controller";
 import { contentSecurityPolicy, webviewHtml } from "../../src/host/html";
 import { noThreadState, type ThreadState } from "../../src/host/hostState";
@@ -63,7 +63,7 @@ function setup() {
   };
   const c = new HostController({ sessions, store, clock });
   const view = (kind: "sidebar" | "panel", threadId?: string) => {
-    const got: AnyHostMsg[] = [];
+    const got: HostMsg[] = [];
     const id = c.attach({ post: async (m) => got.push(m) > 0 }, kind, { threadId });
     const of = <T extends HostMsg["type"]>(type: T) =>
       got.filter((m): m is Extract<HostMsg, { type: T }> => m.type === type);

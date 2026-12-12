@@ -73,34 +73,4 @@ describe("webview store", () => {
     store.handleHostMessage({ type: "tx.ops", threadId: "t", rev: 6, ops: [{ op: "append", key: "a", part: 0, text: "!" }] });
     expect(store.getState().entries).toEqual([msg("a", "x and more!")]);
   });
-
-  it("translates 0.1.x host messages into the same transcript", async () => {
-    const { store } = await loadStore();
-    const agent: ChatEntry = { id: "m1", kind: "agent", ts: 5, parts: [{ type: "text", text: "Hel" }], streaming: true };
-    const perm: ChatEntry = {
-      id: "p1",
-      kind: "permission",
-      ts: 6,
-      requestKey: "rk",
-      toolCall: { toolCallId: "tc", title: "Edit a.ts", kind: "edit" },
-      options: [{ optionId: "ok", name: "Allow", kind: "allow_once" }],
-      state: "pending",
-    };
-    store.handleHostMessage({ type: "entriesReplace", sessionId: "s", entries: [agent] });
-    store.handleHostMessage({ type: "entryAppend", sessionId: "s", entryId: "m1", partIndex: 0, text: "lo" });
-    store.handleHostMessage({ type: "entryUpsert", sessionId: "s", entry: perm });
-    store.flush();
-
-    const [m, p] = store.getState().entries;
-    expect(m).toMatchObject({ key: "m1", kind: "agent_message", parts: [{ type: "text", text: "Hello" }], streaming: true });
-    expect(p).toMatchObject({ key: "p1", kind: "permission", requestId: "rk", title: "Edit a.ts", outcome: undefined });
-    expect(store.getState().announcement?.text).toBe("Permission required: Edit a.ts");
-
-    // A prompt ack settles the request it names, once.
-    const acks: boolean[] = [];
-    store.onPromptAck("r1", (ok) => acks.push(ok));
-    store.handleHostMessage({ type: "promptRejected", requestId: "r1", reason: "no" });
-    store.handleHostMessage({ type: "promptAccepted", requestId: "r1" });
-    expect(acks).toEqual([false]);
-  });
 });

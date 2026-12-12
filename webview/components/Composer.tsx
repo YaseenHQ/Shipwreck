@@ -4,7 +4,8 @@ import {
   attachUris,
   isBusy,
   mentionSearch,
-  onPromptAck,
+  onResult,
+  onUiAction,
   post,
   removeAttachment,
   removeAttachments,
@@ -408,11 +409,13 @@ export const Composer = memo(function Composer({
     }
   };
 
-  useEffect(() => {
-    const focus = () => taRef.current?.focus();
-    window.addEventListener("acp:focus-composer", focus);
-    return () => window.removeEventListener("acp:focus-composer", focus);
-  }, []);
+  useEffect(
+    () =>
+      onUiAction((action) => {
+        if (action === "focusComposer") taRef.current?.focus();
+      }),
+    [],
+  );
 
   useEffect(() => {
     taRef.current?.focus();
@@ -489,7 +492,7 @@ export const Composer = memo(function Composer({
       atts,
       off: () => undefined,
     };
-    record.off = onPromptAck(requestId, (ok, reason) => {
+    record.off = onResult(requestId, ({ ok, error: reason }) => {
       // Only the exact request that registered this ack may settle —
       // a stale/duplicate ack for an older requestId does nothing.
       if (pendingSend.current !== record) return;

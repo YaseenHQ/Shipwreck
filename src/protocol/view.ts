@@ -17,9 +17,6 @@
  * - Every request with a `requestId` gets exactly one `result`; a view
  *   discards stale results.
  *
- * Until Phase C the legacy messages in src/types.ts stay valid in both
- * directions (`LegacyWebviewMessage`, `LegacyHostMessage`).
- *
  * Types only; no "vscode" import (lint-enforced).
  */
 
@@ -31,11 +28,9 @@ import type {
   EditorContext,
   FileContext,
   MentionResult,
-  HostMessage as LegacyHostMessage,
-  SessionSummary as LegacySessionSummary,
+  SessionSummary,
   ThreadActivity,
   ThreadMeta,
-  WebviewMessage as LegacyWebviewMessage,
   WorkspaceInfo,
 } from "../types";
 import type { AgentCaps, AuthMethod } from "./agent";
@@ -54,8 +49,6 @@ import type {
   ToolContentView,
   Usage,
 } from "./domain";
-
-export type { LegacyHostMessage, LegacyWebviewMessage };
 
 /** Version of this view contract (not the ACP version). */
 export type ViewProtocolVersion = 2;
@@ -84,7 +77,7 @@ export interface ThreadsSlice {
   scope: "workspace" | "all";
   importFromAgents: boolean;
   /** The active agent's own sessions, for import. */
-  nativeSessions: LegacySessionSummary[];
+  nativeSessions: SessionSummary[];
 }
 
 /** The session of the thread this view is bound to. */
@@ -165,8 +158,54 @@ export type ViewMsg =
   | { type: "subagent.cancel"; threadId: string; childSessionId: string; requestId?: string }
   /** Run a notice's `action.command`; only Shipwreck's own commands are accepted. */
   | { type: "command.run"; command: string; requestId?: string }
-  /** The 0.1.x messages, now addressable. */
-  | (LegacyWebviewMessage & { requestId?: string; threadId?: string });
+  /** Chat actions; `threadId` defaults to the view's thread. */
+  | (ChatAction & { requestId?: string; threadId?: string });
+
+/** What the chat UI asks the host to do. */
+export type ChatAction =
+  | { type: "setEditorContext"; uri: string; enabled: boolean }
+  | { type: "watchFiles"; uris: string[] }
+  | { type: "sendPrompt"; text: string; attachments?: Attachment[]; requestId?: string }
+  | { type: "cancel" }
+  | { type: "selectAgent"; agentId: string }
+  | { type: "newSession" }
+  | { type: "route"; view: "chat" | "catalog" | "threads" }
+  | { type: "openThread"; threadId: string }
+  | { type: "deleteThread"; threadId: string }
+  | { type: "renameThread"; threadId: string; title: string }
+  | { type: "setThreadPinned"; threadId: string; pinned: boolean }
+  | { type: "setThreadArchived"; threadId: string; archived: boolean }
+  | { type: "importSession"; agentId: string; sessionId: string; title?: string }
+  | { type: "listNativeSessions"; all?: boolean }
+  | { type: "setThreadsScope"; scope: "workspace" | "all" }
+  | { type: "setMode"; modeId: string }
+  | { type: "setConfigOption"; configId: string; value: string | boolean }
+  /** Switch to the agent if needed, then select the model (omitted: just the agent). */
+  | { type: "pickModel"; agentId: string; value?: string }
+  /** Refresh model lists of agents that have none or a stale one. */
+  | { type: "probeAgents" }
+  | { type: "authenticate"; methodId?: string }
+  | { type: "permissionResponse"; entryId: string; optionId?: string }
+  | { type: "elicitationResponse"; entryId: string; action: "accept" | "decline" | "cancel"; content?: Record<string, unknown> }
+  | { type: "openDiff"; path: string; oldText?: string | null; newText: string; title?: string }
+  /** `path` may be absolute, workspace-relative, or carry a `:line[:col]` / `#Lline` suffix. */
+  | { type: "openFile"; path: string; line?: number | null; column?: number | null }
+  /** Open the turn's changes in the multi-file diff editor (`path`: just that file). */
+  | { type: "reviewChanges"; entryId: string; path?: string }
+  /** Restore files to their content before the turn (`path`: just that file). Asks first. */
+  | { type: "revertChanges"; entryId: string; path?: string }
+  | { type: "editsReview" | "editsUndo" | "editsKeep"; entryIds: string[]; path?: string }
+  | { type: "revealTerminal"; terminalId: string }
+  | { type: "installAgent"; agentId: string }
+  | { type: "uninstallAgent"; agentId: string }
+  | { type: "refreshRegistry" }
+  | { type: "browseRegistry" }
+  | { type: "openExternal"; url: string }
+  | { type: "gitCheckout" }
+  | { type: "setPref"; key: string; value: unknown }
+  | { type: "mentionSearch"; query: string }
+  | { type: "attachUris"; uris: string[] }
+  | { type: "attach" };
 
 /* ================= host -> webview ================= */
 
@@ -206,9 +245,6 @@ export type HostMsg =
   | { type: "fileContext"; uri: string; context: FileContext }
   /** Answer to `mentionSearch`. */
   | { type: "mentions"; results: MentionResult[] };
-
-/** What a view may receive until Phase C removes the legacy messages. */
-export type AnyHostMsg = HostMsg | LegacyHostMessage;
 
 /* ================= transcript ops ================= */
 

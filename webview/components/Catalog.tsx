@@ -18,8 +18,8 @@ export function Catalog({ onClose }: { onClose: () => void }): React.JSX.Element
     if (!refreshing) return;
     const timer = setTimeout(() => setRefreshing(false), 10000);
     const h = (e: Event) => {
-      const type = (e as MessageEvent).data?.type;
-      if (type === "agents" || type === "snapshot") setRefreshing(false);
+      const d = (e as MessageEvent).data as { type?: string; slice?: string } | undefined;
+      if (d?.type === "state.patch" && d.slice === "agents") setRefreshing(false);
     };
     window.addEventListener("message", h);
     return () => {

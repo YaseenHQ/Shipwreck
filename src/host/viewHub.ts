@@ -17,7 +17,7 @@
  * No "vscode" import: panels adapt webviews to `ViewEndpoint`.
  */
 
-import type { AnyHostMsg, Clock, Disposable, Entry, HostMsg, HostState, SliceName, TxOp, ViewMsg } from "../protocol";
+import type { Clock, Disposable, Entry, HostMsg, HostState, SliceName, TxOp, ViewMsg } from "../protocol";
 
 export const FRAME_MS = 16;
 
@@ -29,7 +29,7 @@ const isThreadSlice = (s: SliceName): s is ThreadSlice => (THREAD_SLICES as read
 
 /** One webview, as the hub sees it. */
 export interface ViewEndpoint {
-  post(msg: AnyHostMsg): PromiseLike<boolean>;
+  post(msg: HostMsg): PromiseLike<boolean>;
 }
 
 export type ViewKind = "sidebar" | "panel";
@@ -319,7 +319,7 @@ export class ViewHub implements Disposable {
     }, FRAME_MS);
   }
 
-  private send(v: ViewRec, msg: AnyHostMsg): void {
+  private send(v: ViewRec, msg: HostMsg): void {
     const drop = () => {
       if (this.views.get(v.viewId) === v) this.remove(v.viewId);
     };

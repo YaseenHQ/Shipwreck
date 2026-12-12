@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
-import { post, useEntryKeys, useStore } from "./store";
+import { onUiAction, post, useEntryKeys, useStore } from "./store";
 import { Composer } from "./components/Composer";
 import { EditsBar } from "./components/EditsBar";
 import { MessageList } from "./components/MessageList";
@@ -51,16 +51,15 @@ export default function App(): React.JSX.Element {
     setView("threads");
   }, []);
 
-  useEffect(() => {
-    const h = (e: MessageEvent) => {
-      const type = (e.data as { type?: string } | undefined)?.type;
-      if (type === "openCatalog") setView("catalog");
-      else if (type === "openHistory") setView("threads");
-      else if (type === "closeView") setView("chat");
-    };
-    window.addEventListener("message", h);
-    return () => window.removeEventListener("message", h);
-  }, []);
+  useEffect(
+    () =>
+      onUiAction((action) => {
+        if (action === "openCatalog") setView("catalog");
+        else if (action === "openHistory") setView("threads");
+        else if (action === "closeView") setView("chat");
+      }),
+    [],
+  );
 
   useEffect(() => post({ type: "route", view }), [view]);
 
