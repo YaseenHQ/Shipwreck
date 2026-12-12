@@ -326,6 +326,107 @@ async function benchSnapshots(files, existing) {
   }
 }
 
+/* ---------- IDE MCP server per session ---------- */
+
+/** Resident memory of a process in MiB, or undefined where it cannot be read. */
+function rssMiB(pid) {
+  try {
+    if (process.platform === "win32") {
+      const row = cp.execFileSync("tasklist", ["/FI", `PID eq ${pid}`, "/FO", "CSV", "/NH"], { encoding: "utf8" });
+      const kb = Number(/"([\d.,\s]+) K"/.exec(row)?.[1].replace(/[.,\s]/g, ""));
+      return Number.isFinite(kb) ? round(kb / 1024) : undefined;
+    }
+    return round(Number(cp.execFileSync("ps", ["-o", "rss=", "-p", String(pid)], { encoding: "utf8" }).trim()) / 1024);
+  } catch {
+    return undefined;
+  }
+}
+
+/*
+ * What an agent session pays to reach the editor's tools: 0.1.2 spawns the
+ * stdio bridge for every session (`node ideBridge.js` → local socket); 0.2.0
+ * hands HTTP-capable agents a URL on the window's one HTTP server. Measured
+ * from "session starts" to the first tools/list answer. The hung-tool row
+ * runs the real 10 s budget against a provider that never answers.
+ */
+async function benchIde() {
+  const load = bundle(
+    "ide",
+    [
+      'export { IdeToolsServer } from "./src/ide/server";',
+      'export { McpDispatcher } from "./src/ide/protocol";',
+      'export { McpHttpServer } from "./src/ide/server/http";',
+    ].join("\n"),
+  );
+  const { IdeToolsServer, McpDispatcher, McpHttpServer } = load();
+  const bridge = path.join(tmp, "ideBridge.js");
+  esbuild.buildSync({ entryPoints: [path.join(root, "src/ideBridge.ts")], bundle: true, platform: "node", format: "cjs", target: "node20", outfile: bridge, logLevel: "error" });
+  const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
+  const runs = 5;
+
+  // 0.1.2: one bridge process per session.
+  const legacy = new IdeToolsServer(bridge, "bench");
+  const stdioMs = [];
+  const stdioRss = [];
+  for (let i = 0; i < runs; i++) {
+    const spec = legacy.mcpServer();
+    const t = now();
+    const child = cp.spawn(spec.command, spec.args, {
+      env: { ...process.env, ...Object.fromEntries(spec.env.map((e) => [e.name, e.value])) },
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    await new Promise((resolve, reject) => {
+      child.stdout.once("data", resolve);
+      child.once("error", reject);
+      child.stdin.write(JSON.stringify(list) + "\n");
+    });
+    stdioMs.push(now() - t);
+    stdioRss.push(rssMiB(child.pid));
+    child.stdin.end();
+    await new Promise((r) => child.once("exit", r));
+  }
+  legacy.dispose();
+
+  // 0.2.0: one HTTP server per window; a session is a URL.
+  const hung = { name: "hung", description: "", inputSchema: { type: "object" }, run: () => new Promise(() => undefined) };
+  const dispatcher = new McpDispatcher(() => [hung], { name: "bench", version: "0", instructions: "" });
+  const server = new McpHttpServer(dispatcher);
+  const bindStart = now();
+  await server.start();
+  const bindMs = now() - bindStart;
+  const httpMs = [];
+  for (let i = 0; i < runs; i++) {
+    const spec = server.spec(`session-${i}`);
+    const t = now();
+    const res = await fetch(spec.url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Connection: "close", ...Object.fromEntries(spec.headers.map((h) => [h.name, h.value])) },
+      body: JSON.stringify(list),
+    });
+    await res.json();
+    httpMs.push(now() - t);
+  }
+  const t = now();
+  const res = await fetch(server.spec("hung").url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "hung", arguments: {} } }),
+  });
+  const hungAnswer = await res.json();
+  const hungMs = now() - t;
+  server.dispose();
+  const rss = stdioRss.filter((x) => x !== undefined);
+
+  return {
+    perSession: {
+      before: { transport: "stdio bridge (0.1.2)", processesSpawned: 1, firstToolsListMs: round(median(stdioMs)), bridgeRssMiB: rss.length ? median(rss) : "unavailable" },
+      after: { transport: "http (HTTP-capable agents)", processesSpawned: 0, firstToolsListMs: round(median(httpMs)), bridgeRssMiB: 0 },
+      oneTimeHttpBindMs: round(bindMs),
+    },
+    hungToolCall: { budgetMs: 10000, errorAfterMs: round(hungMs), isError: hungAnswer.result?.isError === true },
+  };
+}
+
 /* ---------- bundle sizes ---------- */
 
 async function benchBundles() {
@@ -393,6 +494,7 @@ function stage(name, fn) {
           return storage.benchChangeTracking({ bundle, tmp, round, median, now }, repo);
         })
       : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
+    ideMcp: await stage("ide", benchIde),
     bundles: await stage("bundles", benchBundles),
     acpLaunch: await stage("acp", () => require("./bench-acp").benchAcpLaunch({ bundle, root, median, round })),
   };
