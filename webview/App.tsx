@@ -28,7 +28,7 @@ function ChatHeader({ onBrowse, onThreads }: { onBrowse: () => void; onThreads: 
   return (
     <>
       <ConnBanner />
-      {ready && <RecentThreads onAll={onThreads} />}
+      {ready && keys.length === 0 && <RecentThreads onAll={onThreads} />}
       {!ready ? (
         <div className="loading">Loading…</div>
       ) : !activeAgentId ? (

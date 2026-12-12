@@ -138,6 +138,9 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
       case "openThread":
         await d.wb.openThread(msg.threadId, from);
         return undefined;
+      case "openThreadInTab":
+        await vscode.commands.executeCommand("shipwreck.openThreadInTab", msg.threadId);
+        return undefined;
       case "authenticate":
         await d.wb.authenticate(msg.methodId, from);
         return undefined;

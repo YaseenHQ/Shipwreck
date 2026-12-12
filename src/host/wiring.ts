@@ -31,7 +31,6 @@ import { WorkspaceWatch, registerAddToChat, workspaceRoots } from "./editor";
 import { AcpTraffic, createLog } from "./log";
 import { Notifier, type NotifyMode } from "./notify";
 import { ChatViewProvider, retitlePanels, type PanelDeps } from "./panels";
-import { SessionsView } from "./sessionsView";
 import { Workbench } from "./workbench";
 import { registerCommands } from "./commands";
 import { findGit } from "./git";
@@ -277,23 +276,7 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   controller.state.set("workspace", workspace.read());
   controller.state.set("editor", editor.slice());
 
-  /* ---- sessions view and notifications ---- */
-  const sessions = new SessionsView(
-    {
-      threads: () => store.listMeta(),
-      activity: () => controller.state.get("activity"),
-      agentName,
-      pendingChanges: (threadId) => {
-        const t = registry.get(threadId);
-        if (!t) return 0;
-        return t.transcript.entries.reduce((n, e) => n + (e.kind === "changes" ? e.files.filter((f) => !f.state || f.state === "pending").length : 0), 0);
-      },
-    },
-    () => workspaceRoots()[0],
-  );
-  subs.push(sessions, ...sessions.register(["shipwreck.sessions", "shipwreck.sessionsSecondary"]));
-  void vscode.commands.executeCommand("setContext", "shipwreck.sessionsView", true);
-
+  /* ---- the chat views, their waiting badge, and notifications ---- */
   const panelDeps: PanelDeps = {
     controller,
     extensionUri: context.extensionUri,
@@ -312,12 +295,15 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
       for (const v of controller.hub.list()) if (v.visible && v.threadId) registry.markSeen(v.threadId);
     },
   };
+  const provider = new ChatViewProvider(panelDeps);
+  const refreshBadge = () => provider.setWaiting(controller.state.get("activity").filter((a) => a.state === "needs_input").length);
+  refreshBadge();
   const notifier = new Notifier({
     mode: () => cfg().get<NotifyMode>("notifications", "whenHidden"),
     visible: (t) => controller.hub.isThreadVisible(t),
     title: (t) => store.getMeta(t)?.title ?? "chat",
     agentName,
-    open: (t) => void vscode.commands.executeCommand("shipwreck.sessions.open", t),
+    open: (t) => void vscode.commands.executeCommand("shipwreck.loadSessionById", t),
     permissionPending: () => {
       const t = controller.focusedThread;
       return !!t && registry.broker.pendingIn(t) > 0;
@@ -328,12 +314,11 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
     controller.state.onDidChange((slice, value) => {
       if (slice === "activity") {
         notifier.activity(value as never);
-        sessions.refresh();
+        refreshBadge();
         for (const a of value as { threadId: string; state: string }[]) {
           if ((a.state === "done" || a.state === "failed") && controller.hub.isThreadVisible(a.threadId)) registry.markSeen(a.threadId);
         }
       } else if (slice === "threads") {
-        sessions.refresh();
         retitlePanels(controller, (t) => store.getMeta(t)?.title);
       }
     }),
@@ -391,7 +376,6 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
 
   /* ---- registration ---- */
   const todoLens = new TodoCodeLens(() => (wb.agentId ? agentName(wb.agentId) : "Agent"));
-  const provider = new ChatViewProvider(panelDeps);
   subs.push(
     vscode.window.registerWebviewViewProvider("shipwreck.chat", provider, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewViewProvider("shipwreck.chatSecondary", provider, { webviewOptions: { retainContextWhenHidden: true } }),

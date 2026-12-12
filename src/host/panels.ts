@@ -55,17 +55,35 @@ function connect(
   return { viewId, subs };
 }
 
+/** How many chats wait for the user; shown on the chat view's icon. */
+export function waitingBadge(waiting: number): vscode.ViewBadge | undefined {
+  if (!waiting) return undefined;
+  return { value: waiting, tooltip: `${waiting} chat${waiting === 1 ? " needs" : "s need"} your input` };
+}
+
 export class ChatViewProvider implements vscode.WebviewViewProvider {
+  private readonly views = new Set<vscode.WebviewView>();
+  private badge: vscode.ViewBadge | undefined;
+
   constructor(private readonly d: PanelDeps) {}
+
+  /** Count of chats waiting for input, on every sidebar chat view. */
+  setWaiting(waiting: number): void {
+    this.badge = waitingBadge(waiting);
+    for (const v of this.views) v.badge = this.badge;
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     const { viewId, subs } = connect(this.d, view.webview, "sidebar", { visible: view.visible, viewType: view.viewType });
+    this.views.add(view);
+    view.badge = this.badge;
     subs.push(
       view.onDidChangeVisibility(() => {
         this.d.controller.hub.setVisible(viewId, view.visible);
         this.d.visibilityChanged();
       }),
       view.onDidDispose(() => {
+        this.views.delete(view);
         for (const s of subs) s.dispose();
         this.d.controller.detach(viewId);
         this.d.visibilityChanged();

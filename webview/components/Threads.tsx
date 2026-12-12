@@ -65,9 +65,11 @@ export function Threads({ onClose }: { onClose: () => void }): React.JSX.Element
   }, [threads, threadsScope, workspace, query]);
 
   const pinned = filtered.filter((t) => t.pinned && !t.archived);
+  // Chats waiting for the user come first, then the newest.
+  const waits = (t: ThreadMeta) => (acts.get(t.id) === "needs_input" ? 0 : 1);
   const recent = filtered
     .filter((t) => !t.pinned && !t.archived)
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+    .sort((a, b) => waits(a) - waits(b) || b.updatedAt - a.updatedAt);
   const archived = filtered
     .filter((t) => t.archived)
     .sort((a, b) => b.updatedAt - a.updatedAt);

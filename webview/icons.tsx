@@ -136,6 +136,7 @@ export const IconDownload = icon("Download");
 export const IconRefresh = icon("ArrowClockwise");
 export const IconUndo = icon("ArrowCounterClockwise");
 export const IconOpenDiff = icon("ArrowSquareOut");
+export const IconOpenTab = IconOpenDiff;
 export const IconShieldCheck = icon("ShieldCheck");
 export const IconHand = icon("Hand");
 export const IconLightning = icon("Lightning");

@@ -14,7 +14,6 @@ import type { HostController } from "./controller";
 import { exportThread } from "./exportMarkdown";
 import { type AcpTraffic, type Log, saveTrace } from "./log";
 import { openChatPanel, revealPanel, type PanelDeps } from "./panels";
-import type { SessionItem } from "./sessionsView";
 import type { Workbench } from "./workbench";
 
 export interface CommandDeps {
@@ -36,7 +35,6 @@ export interface CommandDeps {
 
 type AgentArg = string | AgentDescriptor | { agent: AgentDescriptor } | undefined;
 const agentIdOf = (arg: AgentArg): string | undefined => (typeof arg === "string" ? arg : arg && "agent" in arg ? arg.agent.id : arg?.id);
-const threadIdOf = (arg: SessionItem | string | undefined): string | undefined => (typeof arg === "string" ? arg : arg?.thread.id);
 
 export function registerCommands(d: CommandDeps): vscode.Disposable[] {
   const { controller, wb, registry, store } = d;
@@ -147,8 +145,8 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
       await cfg.update("customAgents", [...existing.filter((a) => a.name !== name), { name, command: cmd, args }], vscode.ConfigurationTarget.Global);
       void vscode.window.showInformationMessage(`Custom agent "${name}" added.`);
     }),
-    reg("shipwreck.exportMarkdown", async (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg) ?? focusedThread();
+    reg("shipwreck.exportMarkdown", async (arg?: string) => {
+      const id = arg ?? focusedThread();
       const t = id ? await registry.open(id) : undefined;
       if (!id || !t?.transcript.size) {
         void vscode.window.showInformationMessage("Nothing to export yet.");
@@ -171,29 +169,9 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
     reg("shipwreck.stopAgents", async () => {
       for (const a of d.agents.descriptors()) if (d.pool.get(a.id)) await d.pool.stop(a.id);
     }),
-    reg("shipwreck.sessions.open", (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg);
-      if (id) return openThread(id);
-    }),
-    reg("shipwreck.sessions.openInTab", (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg);
-      if (id && !revealPanel(controller, id)) newTab(id);
-    }),
-    reg("shipwreck.sessions.pin", (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg);
-      if (id) wb.updateThread(id, { pinned: !store.getMeta(id)?.pinned });
-    }),
-    reg("shipwreck.sessions.archive", (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg);
-      if (id) wb.updateThread(id, { archived: true });
-    }),
-    reg("shipwreck.sessions.markDone", (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg);
-      if (id) registry.markSeen(id);
-    }),
-    reg("shipwreck.sessions.delete", (arg?: SessionItem | string) => {
-      const id = threadIdOf(arg);
-      if (id) return wb.deleteThread(id);
+    /** A chat in its own editor tab (the one already showing it, if any). */
+    reg("shipwreck.openThreadInTab", (threadId?: string) => {
+      if (threadId && !revealPanel(controller, threadId)) newTab(threadId);
     }),
   ];
 }

@@ -187,6 +187,46 @@ describe("sending", () => {
   });
 });
 
+describe("message identity", () => {
+  it("starts a new reply when the agent reuses a message id in a later turn", async () => {
+    const t = await harness();
+    const say = (text: string) =>
+      t.client.emit({ t: "message.chunk", sessionId: t.sessionId, kind: "agent", messageId: "a1", block: { type: "text", text } });
+    const replies = () => t.entries().filter((e) => e.kind === "agent_message").map((e) => e.kind === "agent_message" && e.parts);
+
+    await t.reg.send("T", { text: "first" });
+    await settle();
+    t.state("running");
+    say("one, ");
+    say("two");
+    t.state("idle", { stopReason: "end_turn" });
+    await settle();
+
+    await t.reg.send("T", { text: "second" });
+    await settle();
+    t.state("running");
+    say("three");
+    t.state("idle", { stopReason: "end_turn" });
+    await settle();
+
+    expect(replies()).toEqual([[{ type: "text", text: "one, two" }], [{ type: "text", text: "three" }]]);
+    expect(kindsOf(t.entries())).toEqual(["user_message", "agent_message", "user_message", "agent_message"]);
+  });
+
+  it("still lets a whole-message update edit an earlier turn's reply", async () => {
+    const t = await harness();
+    await t.reg.send("T", { text: "first" });
+    await settle();
+    t.client.emit({ t: "message.chunk", sessionId: t.sessionId, kind: "agent", messageId: "a1", block: { type: "text", text: "draft" } });
+    await t.reg.send("T", { text: "second" });
+    await settle();
+    t.client.emit({ t: "message.upsert", sessionId: t.sessionId, kind: "agent", messageId: "a1", content: [{ type: "text", text: "final" }] });
+    const replies = t.entries().filter((e) => e.kind === "agent_message");
+    expect(replies).toHaveLength(1);
+    expect(replies[0]).toMatchObject({ parts: [{ type: "text", text: "final" }] });
+  });
+});
+
 describe("cancel ladder", () => {
   it("cancels, stops foreground tools locally, and flags the session unresponsive after the grace period", async () => {
     const t = await harness();
@@ -207,6 +247,15 @@ describe("cancel ladder", () => {
 
     t.state("idle", { stopReason: "cancelled" });
     expect(t.slice()!.unresponsive).toBeUndefined();
+  });
+
+  it("marks a stopped turn in the transcript", async () => {
+    const t = await harness();
+    t.state("running");
+    t.reg.cancel("T");
+    t.state("idle", { stopReason: "cancelled" });
+    const notices = t.entries().filter((e) => e.kind === "notice");
+    expect(notices.map((n) => n.kind === "notice" && [n.level, n.text])).toEqual([["info", "Stopped."]]);
   });
 
   it("does not flag a session that goes idle in time", async () => {

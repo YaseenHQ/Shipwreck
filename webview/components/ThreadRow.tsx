@@ -3,7 +3,7 @@ import { post } from "../store";
 import type { AgentDescriptor, ThreadMeta } from "../../src/types";
 import { AgentLogo } from "./AgentLogo";
 import { ActivityBadge, type ActivityState } from "./Activity";
-import { IconArchive, IconEdit, IconPin, IconTrash } from "../icons";
+import { IconArchive, IconEdit, IconOpenTab, IconPin, IconTrash } from "../icons";
 
 export function relTime(ts: string | number): string {
   const diff = Date.now() - new Date(ts).getTime();
@@ -96,7 +96,7 @@ export const ThreadRow = memo(function ThreadRow({
           className="hist-name btnlike thread-name"
           onClick={onOpen}
           onDoubleClick={onStartRename}
-          title={meta.preview || meta.title}
+          title={meta.title.trim() || "Untitled chat"}
         >
           <ThreadLogos agents={agents} meta={meta} />
           <span className="thread-title">{title}</span>
@@ -113,6 +113,14 @@ export const ThreadRow = memo(function ThreadRow({
       )}
       {!compact && !renaming && (
         <span className="thread-actions">
+          <button
+            className="icon-btn ghost small"
+            title="Open in editor tab"
+            aria-label="Open in editor tab"
+            onClick={() => post({ type: "openThreadInTab", threadId: meta.id })}
+          >
+            <IconOpenTab size={12} />
+          </button>
           <button
             className="icon-btn ghost small"
             title={meta.pinned ? "Unpin" : "Pin"}

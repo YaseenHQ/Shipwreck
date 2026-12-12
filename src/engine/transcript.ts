@@ -184,6 +184,8 @@ export class Transcript {
   private replay: "fresh" | "merge" | undefined;
   private readonly now: () => number;
   private readonly onDiff?: (d: DiffSighting) => void;
+  /** The newest user message: streamed agent messages before it belong to earlier turns. */
+  private turnStart: EntryKey | undefined;
 
   constructor(o: TranscriptOptions) {
     this.now = o.now;
@@ -196,6 +198,7 @@ export class Transcript {
       if (e.kind === "user_message" && e.key !== entryKey("user_message", e.messageId, e.sessionId)) {
         this.aliases.set(e.messageId, e.key);
       }
+      if (e.kind === "user_message" && !e.sessionId) this.turnStart = e.key;
     });
   }
 
@@ -289,8 +292,12 @@ export class Transcript {
             return [];
           }
         }
-        const key = entryKey(MESSAGE_KIND[e.kind], e.messageId, from);
-        if (e.t === "message.chunk") return this.chunk(key, e.block, () => this.message(key, e.kind, e.messageId, from));
+        const base = entryKey(MESSAGE_KIND[e.kind], e.messageId, from);
+        if (e.t === "message.chunk") {
+          const key = e.kind === "user" ? base : this.turnScoped(base);
+          return this.chunk(key, e.block, () => this.message(key, e.kind, e.messageId, from));
+        }
+        const key = base;
         return this.setParts(key, e.content, () => this.message(key, e.kind, e.messageId, from));
       }
       case "session.message": {
@@ -441,9 +448,26 @@ export class Transcript {
 
   /* ---------- internals ---------- */
 
+  /**
+   * Agents may reuse a message id in every turn (one says "a1" each time).
+   * A chunk for an id whose entry sits before the newest user message starts
+   * a new entry (`key~2`, `key~3`, ...) instead of growing the old turn's bubble.
+   */
+  private turnScoped(base: EntryKey): EntryKey {
+    const start = this.turnStart === undefined ? undefined : this.index.get(this.turnStart);
+    if (start === undefined) return base;
+    for (let n = 1; ; n++) {
+      const key: EntryKey = n === 1 ? base : `${base}~${n}`;
+      const at = this.index.get(key);
+      if (at === undefined || at > start) return key;
+    }
+  }
+
   private commit(ops: TxOp[]): TxOp[] {
     for (const op of ops) {
+      const isNew = op.op === "upsert" && !this.index.has(op.entry.key);
       applyOp(this.list, this.index, op);
+      if (isNew && op.entry.kind === "user_message" && !op.entry.sessionId) this.turnStart = op.entry.key;
       if (op.op === "remove") this.openTools.delete(op.key);
       else {
         const e = this.get(op.op === "upsert" ? op.entry.key : op.key);

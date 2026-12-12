@@ -173,6 +173,8 @@ export type ChatAction =
   | { type: "newSession" }
   | { type: "route"; view: "chat" | "catalog" | "threads" }
   | { type: "openThread"; threadId: string }
+  /** The thread in its own editor tab (the one already showing it, if any). */
+  | { type: "openThreadInTab"; threadId: string }
   | { type: "deleteThread"; threadId: string }
   | { type: "renameThread"; threadId: string; title: string }
   | { type: "setThreadPinned"; threadId: string; pinned: boolean }

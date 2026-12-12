@@ -89,8 +89,10 @@ const isRpcError = (err: unknown): boolean =>
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 
-function stopNotice(stopReason: StopReason | null | undefined, error?: { message: string }): { level: "warning" | "error"; text: string } | undefined {
+function stopNotice(stopReason: StopReason | null | undefined, error?: { message: string }): { level: "info" | "warning" | "error"; text: string } | undefined {
   switch (stopReason) {
+    case "cancelled":
+      return { level: "info", text: "Stopped." };
     case "refusal":
       return { level: "warning", text: "The agent declined this request." };
     case "max_tokens":
