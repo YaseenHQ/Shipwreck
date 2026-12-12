@@ -68,6 +68,7 @@ describe("session flow", () => {
       expect.arrayContaining(["shipwreck.openChat", "shipwreck.newSession", "shipwreck.cancelTurn", "shipwreck.authenticate"]),
     );
     expect(host.agents.spawned).toEqual([]);
+    expect(host.fetches).toEqual([]);
   });
 
   it("selecting an agent starts it once, initializes and opens one session in the workspace", async () => {
@@ -522,5 +523,48 @@ describe("session flow", () => {
     host = undefined;
     expect(a.running).toBe(false);
     expect(Date.now() - started).toBeLessThan(1000);
+  });
+
+  it("the remembered agent starts on the first send, not when the view opens", async () => {
+    const first = await startHost({ agents: ["A"] });
+    host = first;
+    const v1 = first.openView();
+    v1.hello();
+    await connected(v1, "custom:A");
+    const { storageDir, globalState } = first;
+    host = undefined;
+    await first.dispose({ keepStorage: true });
+
+    host = await startHost({ agents: ["A"], storageDir, globalState });
+    const view = host.openView();
+    view.hello();
+    await until(() => expect(view.screen.activeAgentId).toBe("custom:A"));
+    expect(host.agents.spawned).toEqual([]);
+
+    const req = view.prompt("hello again");
+    await until(() => expect(view.screen.acks[req]).toEqual({ ok: true }));
+    const a = fakeAgents.current.get("A");
+    expect(a.received("session/new")).toHaveLength(1);
+    expect(a.received("session/prompt")).toHaveLength(1);
+  });
+
+  it("focusing the composer starts the picked agent ahead of the first send, without a session", async () => {
+    const first = await startHost({ agents: ["A"] });
+    host = first;
+    const v1 = first.openView();
+    v1.hello();
+    await connected(v1, "custom:A");
+    const { storageDir, globalState } = first;
+    host = undefined;
+    await first.dispose({ keepStorage: true });
+
+    host = await startHost({ agents: ["A"], storageDir, globalState, config: { prewarm: true } });
+    const view = host.openView();
+    view.hello();
+    view.send({ type: "intent" });
+    const a = fakeAgents.current.get("A");
+    await until(() => expect(a.received("initialize").length).toBeGreaterThan(0));
+    expect(a.running).toBe(true);
+    expect(a.received("session/new")).toEqual([]);
   });
 });

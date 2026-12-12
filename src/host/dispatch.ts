@@ -261,6 +261,9 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
       case "browseRegistry":
         d.sendTo(from.viewId, { type: "ui", action: "openCatalog" });
         return undefined;
+      case "intent":
+        if (vscode.workspace.getConfiguration("shipwreck").get<boolean>("prewarm", true)) d.wb.warm();
+        return undefined;
       case "command.run":
         if (!msg.command.startsWith("shipwreck.")) throw new Error(`Not a Shipwreck command: ${msg.command}`);
         await vscode.commands.executeCommand(msg.command);

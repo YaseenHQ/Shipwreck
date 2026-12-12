@@ -168,7 +168,12 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   /* ---- views ---- */
   let iconBase: ((p: string) => string) | undefined;
   const iconUri = (p: string) => iconBase?.(p) ?? vscode.Uri.file(p).toString();
-  const editor = new EditorBridge(ide, (slice) => controller.state.set("editor", slice), (viewId, msg) => controller.hub.sendTo(viewId, msg));
+  const editor = new EditorBridge(
+    ide,
+    (slice) => controller.state.set("editor", slice),
+    (viewId, msg) => controller.hub.sendTo(viewId, msg),
+    () => cfg().get<boolean>("context.activeFile", true),
+  );
   subs.push({ dispose: () => editor.dispose() });
 
   controller = new HostController({
@@ -232,6 +237,8 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
     memory: context.globalState,
     show: (viewId, threadId) => controller.show(viewId, threadId),
     focused: () => controller.focusedThread,
+    carryContext: () => cfg().get<boolean>("threads.carryContext", true),
+    switchWhileRunning: () => cfg().get<"keepRunning" | "ask">("switchWhileRunning", "keepRunning"),
   });
   subs.push(wb);
 

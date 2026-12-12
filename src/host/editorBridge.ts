@@ -2,8 +2,9 @@
  * The active editor as chat context: the composer's editor chip, the
  * include/exclude toggle, and attachment badges (diagnostics and git state).
  *
- * The editor is watched only while a chat view is visible. The chip is
- * included by default; excluding it lasts until the next send.
+ * The editor is watched only while a chat view is visible. The chip starts
+ * included or not per `shipwreck.context.activeFile`; a toggle lasts until
+ * the next send.
  */
 
 import type { EditorSlice, HostMsg } from "../protocol";
@@ -20,7 +21,7 @@ export interface EditorContextPort {
 }
 
 export class EditorBridge {
-  private enabled = true;
+  private enabled: boolean;
   private context: EditorContext | undefined;
   private readonly watched = new Map<string, string[]>();
   private readonly sub: { dispose(): void };
@@ -29,9 +30,12 @@ export class EditorBridge {
     private readonly ide: EditorContextPort | undefined,
     private readonly publish: (slice: EditorSlice) => void,
     private readonly sendTo: (viewId: string, msg: HostMsg) => void,
+    /** `shipwreck.context.activeFile`: whether the chip starts included. */
+    private readonly includeByDefault: () => boolean = () => true,
   ) {
+    this.enabled = includeByDefault();
     this.sub = ide?.editorContext.onDidChange((c) => {
-      if (c?.uri !== this.context?.uri) this.enabled = true;
+      if (c?.uri !== this.context?.uri) this.enabled = this.includeByDefault();
       this.context = c;
       this.emit();
     }) ?? { dispose: () => undefined };
@@ -66,10 +70,11 @@ export class EditorBridge {
     return out;
   }
 
-  /** A send went out: the chip is included again for the next one. */
+  /** A send went out: the chip goes back to its default for the next one. */
   accepted(): void {
-    if (this.enabled) return;
-    this.enabled = true;
+    const next = this.includeByDefault();
+    if (this.enabled === next) return;
+    this.enabled = next;
     this.emit();
   }
 

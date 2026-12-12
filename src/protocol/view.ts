@@ -156,6 +156,8 @@ export type ViewMsg =
   | { type: "terminal.cancel"; threadId: string; terminalId: string; requestId?: string }
   /** Stop one subagent (child session) while its roster entry's `canCancel` holds. */
   | { type: "subagent.cancel"; threadId: string; childSessionId: string; requestId?: string }
+  /** The user is about to send (composer focus): the host may start the agent (`shipwreck.prewarm`). */
+  | { type: "intent"; requestId?: string }
   /** Run a notice's `action.command`; only Shipwreck's own commands are accepted. */
   | { type: "command.run"; command: string; requestId?: string }
   /** Chat actions; `threadId` defaults to the view's thread. */

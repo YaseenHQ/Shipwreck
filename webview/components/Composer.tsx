@@ -605,8 +605,16 @@ export const Composer = memo(function Composer({
   };
 
   const disabled = !active;
+  // Focusing the composer is the first sign the user will send: the host may start the agent now.
+  const intentSent = useRef(false);
+  const signalIntent = useCallback(() => {
+    if (intentSent.current || connection.status === "connected") return;
+    intentSent.current = true;
+    post({ type: "intent" });
+  }, [connection.status]);
+  // The agent starts on the first send when it is not running yet; only a sign-in wall blocks sending.
   const canSend =
-    connection.status === "connected" &&
+    connection.status !== "auth_required" &&
     !busy &&
     !sendPending &&
     (!!text.trim() || !!attachments.length || (editorChipVisible && editorContextEnabled));
@@ -812,6 +820,7 @@ export const Composer = memo(function Composer({
         <textarea
           ref={taRef}
           rows={1}
+          onFocus={signalIntent}
           placeholder={
             connection.status === "connecting"
               ? `Starting ${active?.name ?? "agent"}…`
@@ -823,7 +832,7 @@ export const Composer = memo(function Composer({
                 ? "Select an agent to start…"
                 : session
                   ? `Message ${active?.name ?? "the agent"} — / for commands`
-                  : "Starting session…"
+                  : `Message ${active?.name ?? "the agent"}`
           }
           value={text}
           disabled={disabled}

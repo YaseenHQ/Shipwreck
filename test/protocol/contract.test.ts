@@ -188,6 +188,7 @@ const state: HostState = {
 type NewViewMsg = Exclude<ViewMsg, ChatAction & { requestId?: string; threadId?: string }>;
 const viewMsgs: Samples<NewViewMsg, "type"> = {
   hello: { type: "hello", protocol: 2, viewId: "v" },
+  intent: { type: "intent" },
   "tx.resync": { type: "tx.resync", threadId: "t", fromRev: 3 },
   "tx.page": { type: "tx.page", threadId: "t", beforeKey: "user_message:u", limit: 50 },
   "blob.get": { type: "blob.get", ref: { id: "0".repeat(64), bytes: 1 }, requestId: "r" },

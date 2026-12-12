@@ -87,6 +87,10 @@ export interface WorkbenchDeps {
   show(viewId: string | undefined, threadId: string, o: { draft: boolean }): void;
   /** The thread the sidebar shows. */
   focused(): string | undefined;
+  /** `shipwreck.threads.carryContext`: hand the thread's context to a new agent. */
+  carryContext?(): boolean;
+  /** `shipwreck.switchWhileRunning`: "ask" confirms before leaving a running turn. */
+  switchWhileRunning?(): "keepRunning" | "ask";
   newId?: () => string;
 }
 
@@ -185,9 +189,23 @@ export class Workbench implements Disposable {
 
   /* ================= context commands ================= */
 
+  /**
+   * Leaving a thread whose turn is running: keep it going, or (with
+   * `switchWhileRunning: "ask"`) let the user stop it or stay. False: stay.
+   */
+  private async leave(view: ViewContext | undefined): Promise<boolean> {
+    const current = view ? view.threadId : this.d.focused();
+    if (!current || !this.d.registry.get(current)?.turns.busy || this.d.switchWhileRunning?.() !== "ask") return true;
+    const pick = await this.d.ui.confirm("The agent is still working in this chat.", "Keep it running", "Stop it");
+    if (!pick) return false;
+    if (pick === "Stop it") this.d.registry.cancel(current);
+    return true;
+  }
+
   /** A new empty chat in the view, on the picked agent. */
   newChat(view?: ViewContext): Promise<void> {
     return this.direct(view, "new chat", async (signal) => {
+      if (!(await this.leave(view))) return;
       const id = this.draft(view);
       if (this.activeAgentId) await untilAborted(this.attach(id, this.activeAgentId, signal), signal);
     });
@@ -217,6 +235,7 @@ export class Workbench implements Disposable {
       return Promise.resolve();
     }
     return this.direct(view, `select ${agentId}`, async (signal) => {
+      if (!(await this.leave(view))) return;
       const current = view ? view.threadId : this.d.focused();
       const t = current ? this.d.registry.get(current) : undefined;
       const meta = current ? this.d.store.getMeta(current) : undefined;
@@ -242,6 +261,7 @@ export class Workbench implements Disposable {
     const meta = this.d.store.getMeta(threadId);
     if (!meta) return Promise.resolve();
     return this.direct(view, `open ${threadId}`, async (signal) => {
+      if ((view ? view.threadId : this.d.focused()) !== threadId && !(await this.leave(view))) return;
       await this.d.registry.open(threadId);
       signal.throwIfAborted();
       const prev = view?.threadId ?? (view ? undefined : this.d.focused());
@@ -393,6 +413,13 @@ export class Workbench implements Disposable {
   private report(r: SendResult): SendResult {
     if (r.status === "rejected") this.d.ui.toast("warning", r.reason);
     return r;
+  }
+
+  /** Start the picked agent's process ahead of the first send; no session yet. */
+  warm(): void {
+    const agentId = this.activeAgentId;
+    if (!agentId || !this.d.agents.available(agentId) || this.conn(agentId).client) return;
+    void this.d.agents.acquire(agentId).catch(() => undefined);
   }
 
   /** Sign in to the active agent, then attach the focused thread. */
@@ -666,7 +693,7 @@ export class Workbench implements Disposable {
     const backing = meta.backing.find((b) => b.agentId === agentId && b.sessionId === this.sessionOf(threadId));
     const since = Math.min(backing?.coveredEntries ?? 0, entries.length);
     const others = meta.agents.some((a) => a !== agentId) || entries.slice(since).some((e) => e.kind === "handoff");
-    if (since >= entries.length || !others) return undefined;
+    if (since >= entries.length || !others || this.d.carryContext?.() === false) return undefined;
     const name = (id: string) => this.d.agents.name(id);
     const h = buildHandoffInput(entries, { firstAgentId: meta.agents[0], agentName: name, since });
     if (!h) return undefined;
