@@ -9,7 +9,8 @@ import DOMPurify from "dompurify";
  * the one before it: lists, setext headings, tables), with any blocks that
  * run into them without a blank line, and only the last one
  * is rendered again. Blocks before it are final: they are rendered once,
- * sanitized once and cached by source.
+ * sanitized once and cached by source. Code blocks are escape-only markup
+ * and skip the sanitizer.
  *
  * The last block of a streaming message (the "tail") is rendered by an
  * escape-only renderer instead of being sanitized on every chunk: raw HTML
@@ -329,8 +330,16 @@ function lexFrom(src: string, start: number, defs: Links): { blocks: Block[]; de
   const blocks: Block[] = [];
   let pos = start;
   for (const tok of tokens) {
-    // Definitions are consumed without a token; then offsets are unknown.
-    if (!src.startsWith(tok.raw, pos)) return null;
+    if (!src.startsWith(tok.raw, pos)) {
+      // A list that ends the text in one space gets a newline in its raw instead; it still ends the text.
+      if (tok === tokens[tokens.length - 1] && src.slice(pos).trimEnd() === tok.raw.trimEnd()) {
+        blocks.push({ start: pos, tok });
+        pos = src.length;
+        break;
+      }
+      // Definitions are consumed without a token; then offsets are unknown.
+      return null;
+    }
     blocks.push({ start: pos, tok });
     pos += tok.raw.length;
   }
@@ -362,7 +371,8 @@ function relex(s: Stream | undefined, src: string): { blocks: Block[]; defs: Lin
     }
     while (k > 0 && s.blocks[k - 1].tok.type !== "space") k--;
     const start = s.blocks[k]?.start ?? 0;
-    const tail = lexFrom(src, start, s.defs);
+    // After a plain lex offsets are unknown (-1): only a full lex can follow.
+    const tail = start < 0 ? null : lexFrom(src, start, s.defs);
     // A new reference definition can change blocks before it: lex everything.
     if (tail && defCount(tail.defs) === defCount(s.defs)) {
       return { blocks: s.blocks.slice(0, k).concat(tail.blocks), defs: s.defs };
@@ -420,7 +430,23 @@ function defsKey(defs: Links): string {
   return k;
 }
 
+/*
+ * A closed top-level code block. Its markup is escape-only (fixed tags, escaped text and language),
+ * so it skips the sanitizer, and it is keyed by language and text, so the fence the tail renders as
+ * it closes is the same entry it renders from once it is final.
+ */
+function closedCode({ text, lang }: Tokens.Code): string {
+  const key = `c\u0000${lang ?? ""}\u0000${text}`;
+  let html = blockCache.get(key);
+  if (html === undefined) {
+    html = codeBlockHtml(text, lang, true);
+    blockCache.set(key, html, html.length);
+  }
+  return html;
+}
+
 function finalBlock(links: MarkdownLinks, tok: Token, defs: Links): string {
+  if (tok.type === "code") return closedCode(tok as Tokens.Code);
   const key = (links === "files" ? "f\u0000" : "p\u0000") + defsKey(defs) + "\u0000" + tok.raw;
   let html = blockCache.get(key);
   if (html === undefined) {
@@ -443,6 +469,7 @@ function tailBlock(links: MarkdownLinks, block: Block, defs: Links): MdBlock {
       open: { lang: langOf(lang), code: text },
     };
   }
+  if (tok.type === "code") return { html: closedCode(tok as Tokens.Code) };
   return { html: renderWith(tails[links], tok, defs) };
 }
 
