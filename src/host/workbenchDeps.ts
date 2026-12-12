@@ -58,6 +58,8 @@ export interface WorkbenchDeps {
   writeTranscript(threadId: string, markdown: string): Promise<string>;
   /** Persisted picks (last agent). */
   memory: { get<T>(key: string): T | undefined; update(key: string, value: unknown): PromiseLike<void> };
+  /** The `shipwreck.defaultAgent` setting as an agent id: used until the user picks one. */
+  defaultAgent?(): string | undefined;
   /** Point a view at a thread: the sidebar refocuses; a panel rebinds. */
   show(viewId: string | undefined, threadId: string, o: { draft: boolean }): void;
   /** The thread the sidebar shows. */

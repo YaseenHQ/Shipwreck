@@ -251,6 +251,13 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
       return vscode.Uri.file(file).toString();
     },
     memory: context.globalState,
+    // A registry id, or a custom agent's name (its id is "custom:<name>").
+    defaultAgent: () => {
+      const pick = cfg().get<string>("defaultAgent", "").trim();
+      if (!pick) return undefined;
+      const custom = cfg().get<{ name?: string }[]>("customAgents", []).some((c) => c.name === pick);
+      return custom ? `custom:${pick}` : pick;
+    },
     show: (viewId, threadId) => controller.show(viewId, threadId),
     focused: () => controller.focusedThread,
     carryContext: () => cfg().get<boolean>("threads.carryContext", true),

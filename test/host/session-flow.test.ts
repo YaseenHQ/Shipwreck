@@ -585,6 +585,14 @@ describe("session flow", () => {
     expect(Date.now() - started).toBeLessThan(1000);
   });
 
+  it("shipwreck.defaultAgent picks the agent by name until the user picks one", async () => {
+    host = await startHost({ agents: ["A", "B"], config: { defaultAgent: "B" } });
+    const view = host.openView();
+    view.hello();
+    await until(() => expect(view.screen.activeAgentId).toBe("custom:B"));
+    expect(host.agents.spawned).toEqual([]);
+  });
+
   it("the remembered agent starts on the first send, not when the view opens", async () => {
     const first = await startHost({ agents: ["A"] });
     host = first;

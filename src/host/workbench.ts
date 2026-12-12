@@ -45,7 +45,7 @@ export class Workbench implements Disposable {
   constructor(private readonly d: WorkbenchDeps) {
     this.newId = d.newId ?? (() => globalThis.crypto.randomUUID());
     this.lib = new ThreadLibrary({ ...d, newId: this.newId });
-    this.activeAgentId = d.memory.get<string>("shipwreck.lastAgent") ?? null;
+    this.activeAgentId = d.memory.get<string>("shipwreck.lastAgent") ?? d.defaultAgent?.() ?? null;
     this.conns = new Connections(d.state, () => this.activeAgentId);
     this.subs.push(
       d.registry.onEvent((e) => {
