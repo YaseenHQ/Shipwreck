@@ -6,7 +6,8 @@ import DOMPurify from "dompurify";
  *
  * A message is rendered as top-level blocks. While it streams, only the
  * last two blocks are lexed again on each chunk (the last one can merge with
- * the one before it: lists, setext headings, tables), and only the last one
+ * the one before it: lists, setext headings, tables), with any blocks that
+ * run into them without a blank line, and only the last one
  * is rendered again. Blocks before it are final: they are rendered once,
  * sanitized once and cached by source.
  *
@@ -345,7 +346,12 @@ function defCount(d: Links): number {
   return n;
 }
 
-/** Lexes all of `src` again, or extends the stream from its second-to-last block. */
+/**
+ * Lexes all of `src` again, or extends the stream from its second-to-last
+ * block and any blocks that run straight into it. Without a blank line
+ * between them marked can split text into blocks that rejoin as more comes
+ * ("p\n2. x\n-" is a paragraph and two lists until "- y" follows).
+ */
 function relex(s: Stream | undefined, src: string): { blocks: Block[]; defs: Links } {
   if (s) {
     let k = s.blocks.length;
@@ -354,6 +360,7 @@ function relex(s: Stream | undefined, src: string): { blocks: Block[]; defs: Lin
       k--;
       if (s.blocks[k].tok.type !== "space") seen++;
     }
+    while (k > 0 && s.blocks[k - 1].tok.type !== "space") k--;
     const start = s.blocks[k]?.start ?? 0;
     const tail = lexFrom(src, start, s.defs);
     // A new reference definition can change blocks before it: lex everything.
@@ -371,8 +378,31 @@ function relex(s: Stream | undefined, src: string): { blocks: Block[]; defs: Lin
 
 /* ---------------- rendering ---------------- */
 
+/*
+ * After a raw <code>, <kbd>, <pre> or <script> tag marked's lexer flags the
+ * following inline text `escaped` without escaping it, and its text renderer
+ * then emits it as is: in the tail, which is not sanitized, a partial tag
+ * would reach the DOM. The flag also depends on what was lexed in the same
+ * call, so an incremental lex and a full one would disagree. Blocks render
+ * from a copy with the flag cleared. (The parser's own `escaped` wrappers,
+ * made while rendering, hold rendered HTML and are left alone.)
+ */
+function escapedText(tok: Token): boolean {
+  let found = false;
+  tails.plain.walkTokens([tok], (t) => {
+    if (t.type === "text" && (t as Tokens.Text).escaped) found = true;
+  });
+  return found;
+}
+
 function renderWith(m: Marked, tok: Token, defs: Links): string {
-  const own = TASK.test(tok.raw) ? (structuredClone(tok) as Token) : tok;
+  const raw = escapedText(tok);
+  const own = raw || TASK.test(tok.raw) ? (structuredClone(tok) as Token) : tok;
+  if (raw) {
+    tails.plain.walkTokens([own], (t) => {
+      if (t.type === "text") (t as Tokens.Text).escaped = false;
+    });
+  }
   const list = Object.assign([own], { links: defs }) as TokensList;
   return m.parser(list) as string;
 }
@@ -400,28 +430,6 @@ function finalBlock(links: MarkdownLinks, tok: Token, defs: Links): string {
   return html;
 }
 
-/*
- * After a raw <code>, <kbd>, <pre> or <script> tag marked's lexer flags the
- * following inline text `escaped` without escaping it, and its text renderer
- * then emits it as is: a partial tag would reach the DOM while the message
- * streams. The tail renders a copy with those flags cleared. (The parser's
- * own `escaped` wrappers, made while rendering, hold rendered HTML and are
- * left alone.)
- */
-function trustNoEscaped(tok: Token): Token {
-  let flagged = false;
-  const find = (t: Token) => {
-    if (t.type === "text" && (t as Tokens.Text).escaped) flagged = true;
-  };
-  tails.plain.walkTokens([tok], find);
-  if (!flagged) return tok;
-  const copy = structuredClone(tok) as Token;
-  tails.plain.walkTokens([copy], (t) => {
-    if (t.type === "text") (t as Tokens.Text).escaped = false;
-  });
-  return copy;
-}
-
 function tailBlock(links: MarkdownLinks, block: Block, defs: Links): MdBlock {
   const tok = block.tok;
   if (block.fence || (tok.type === "code" && !fenceClosed(tok.raw))) {
@@ -435,7 +443,7 @@ function tailBlock(links: MarkdownLinks, block: Block, defs: Links): MdBlock {
       open: { lang: langOf(lang), code: text },
     };
   }
-  return { html: renderWith(tails[links], trustNoEscaped(tok), defs) };
+  return { html: renderWith(tails[links], tok, defs) };
 }
 
 function render(links: MarkdownLinks, blocks: Block[], defs: Links, final: boolean, prev?: MdBlock[]): MdBlock[] {
