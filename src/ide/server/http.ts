@@ -131,8 +131,8 @@ export class McpHttpServer {
     try {
       const url = new URL(req.url ?? "/", `http://${HOST}`);
       const m = /^\/mcp(?:\/([^/]*))?\/?$/.exec(url.pathname);
-      // Browsers send Origin; agents do not. Refusing it blocks DNS rebinding and drive-by pages.
-      if (req.headers.origin !== undefined || !this.localHost(req.headers.host)) return reply(403);
+      // Browsers send Origin; agents do not. Refusing foreign origins and hosts blocks DNS rebinding and drive-by pages.
+      if (!this.localHost(req.headers.host) || !this.localOrigin(req.headers.origin)) return reply(403);
       if (!m) return reply(404);
       if (!this.authorized(req)) return reply(401, undefined, { "WWW-Authenticate": "Bearer" });
       if (req.method !== "POST") return reply(405, undefined, { Allow: "POST" });
@@ -181,6 +181,15 @@ export class McpHttpServer {
     if (!host) return false;
     const name = host.replace(/:\d+$/, "").toLowerCase();
     return name === HOST || name === "localhost" || name === "[::1]";
+  }
+
+  private localOrigin(origin: string | undefined): boolean {
+    if (origin === undefined) return true;
+    try {
+      return this.localHost(new URL(origin).host);
+    } catch {
+      return false;
+    }
   }
 
   private readBody(req: http.IncomingMessage): Promise<string | undefined> {
