@@ -9,9 +9,9 @@ const { chromium } = require("playwright-core");
 const CHROME =
   process.env.PW_CHROME ||
   "C:\\Users\\moham\\AppData\\Local\\ms-playwright\\chromium-1208\\chrome-win64\\chrome.exe";
-const file = path.resolve(__dirname, "..", "preview", "harness.html");
+const file = path.resolve(__dirname, "..", "..", "preview", "harness.html");
 const url = (hash = "") => "file:///" + file.replace(/\\/g, "/") + hash;
-const shot = (n) => path.resolve(__dirname, "..", "preview", n);
+const shot = (n) => path.resolve(__dirname, "..", "..", "preview", n);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 let n = 0;
@@ -839,7 +839,7 @@ const t = async (name, fn) => {
     // preview/lifecycle-auth-snapshot.json. If it's missing, lifecycle-check
     // must run first; do not substitute a hand-authored fixture.
     const snapMsg = JSON.parse(fs.readFileSync(
-      path.resolve(__dirname, "..", "preview", "lifecycle-auth-snapshot.json"),
+      path.resolve(__dirname, "..", "..", "preview", "lifecycle-auth-snapshot.json"),
       "utf8",
     ));
     assert.strictEqual(snapMsg.type, "snapshot", "exported message is a snapshot");
