@@ -79,6 +79,38 @@ describe("change tracking", () => {
     expect(view(await t.finish("s2", f2.turnId))).toEqual({ "a.txt": "other", "b.txt": "session" });
   });
 
+  it("records a deleted and a renamed folder from the folder events alone, and undoes both", async () => {
+    const repo = makeRepo({ "gone/a.ts": "a\n", "gone/deep/b.ts": "b\n", "old/c.ts": "c\n", "keep.ts": "k\n" });
+    write(repo, "old/untracked.txt", "u\n");
+    const { t, watch } = tracker();
+    const fence = await t.begin("s", [repo]);
+    const gone = path.join(repo, "gone");
+    const oldDir = path.join(repo, "old");
+    const newDir = path.join(repo, "new");
+    // The agent's tool call names the folders, as a terminal command's locations would.
+    t.touch("s", [gone, oldDir, newDir]);
+    fs.rmSync(gone, { recursive: true });
+    fs.renameSync(oldDir, newDir);
+    watch.fire(gone, oldDir, newDir);
+
+    const files = await t.finish("s", fence.turnId);
+    const view = Object.fromEntries(files.map((f) => [path.relative(repo, f.path).split(path.sep).join("/"), f.operation]));
+    expect(view).toEqual({
+      "gone/a.ts": "delete",
+      "gone/deep/b.ts": "delete",
+      "old/c.ts": "delete",
+      "old/untracked.txt": "delete",
+      "new/c.ts": "add",
+      "new/untracked.txt": "add",
+    });
+
+    expect(await t.revert("s", [fence.turnId])).toMatchObject({ status: "done", failed: [] });
+    expect(read(repo, "gone/deep/b.ts")).toBe("b\n");
+    expect(read(repo, "old/c.ts")).toBe("c\n");
+    expect(read(repo, "old/untracked.txt")).toBe("u\n");
+    expect(fs.existsSync(path.join(newDir, "c.ts"))).toBe(false);
+  });
+
   it("asks before discarding editor edits made during the turn, and keeps later edits with a three-way undo", async () => {
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`);
     const repo = makeRepo({ "doc.txt": lines.join("\n") + "\n", "notes.txt": "n1\n" });

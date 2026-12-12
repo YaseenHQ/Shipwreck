@@ -54,7 +54,8 @@ export class TouchedSet {
       try {
         if (fs.statSync(p).isDirectory()) this.folders.push(p);
       } catch {
-        /* gone, or a file */
+        // Gone: it may have been a folder the session deleted or moved. Nothing can be inside a file, so this is safe.
+        this.folders.push(p);
       }
     }
     this.unresolved.clear();

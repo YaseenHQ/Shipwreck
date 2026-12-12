@@ -16,7 +16,7 @@ import * as fsp from "fs/promises";
 import * as path from "path";
 import { isInside, pathKey } from "./attribution";
 import { blobId, CatFile, CheckIgnore, cleanGitEnv, GitRunner, LooseObjects } from "./gitHelpers";
-import { DirtySet } from "./watcher";
+import { DIRTY_LIMIT, DirtySet } from "./watcher";
 
 /** Files larger than this are tracked by id only; their contents are not kept for Undo. */
 export const MAX_STORED_BYTES = 8 * 1024 * 1024;
@@ -218,12 +218,14 @@ export class RootStore {
         await this.scanNow(onBefore);
         return "all" as const;
       }
+      const files = await this.expandFolders(paths.filter((p) => this.contains(p)));
+      if (files === "rescan") {
+        await this.scanNow(onBefore);
+        return "all" as const;
+      }
       const fresh: { k: string; abs: string; state: FileState | null }[] = [];
       await Promise.all(
-        paths.map(async (abs) => {
-          if (!this.contains(abs)) return;
-          const k = pathKey(abs);
-          const st = await fsp.lstat(abs).catch(() => undefined);
+        files.map(async ({ abs, k, st }) => {
           const prev = this.baseline.get(k);
           // Same size and mtime as when it was last hashed: an event for our own write, or a touch.
           if (st && prev && st.isFile() && st.size === prev.size && st.mtimeMs === prev.mtimeMs) return;
@@ -247,6 +249,74 @@ export class RootStore {
       }
       return new Set(fresh.map((f) => f.k));
     });
+  }
+
+  /**
+   * The files behind the reported paths. A deleted folder is reported as the
+   * folder alone (and a rename on Windows as a delete plus a create), so a
+   * folder stands for every baseline file under it plus the files git lists
+   * there now.
+   */
+  private async expandFolders(paths: string[]): Promise<{ abs: string; k: string; st?: fs.Stats }[] | "rescan"> {
+    const out = new Map<string, { abs: string; k: string; st?: fs.Stats }>();
+    const folders = new Set<string>();
+    const present: string[] = [];
+    await Promise.all(
+      paths.map(async (abs) => {
+        const k = pathKey(abs);
+        const st = await fsp.lstat(abs).catch(() => undefined);
+        if (st?.isDirectory()) {
+          folders.add(k);
+          present.push(abs);
+          return;
+        }
+        // Gone and never a baseline file: possibly a folder.
+        if (!st && !this.baseline.has(k)) folders.add(k);
+        out.set(k, { abs, k, st });
+      }),
+    );
+    if (!folders.size) return [...out.values()];
+    const added: string[] = [];
+    const add = (abs: string) => {
+      const k = pathKey(abs);
+      if (!out.has(k)) {
+        out.set(k, { abs, k });
+        added.push(k);
+      }
+    };
+    for (const [k, s] of this.baseline) {
+      for (let d = path.dirname(k); d.length >= this.key.length && d !== path.dirname(d); d = path.dirname(d)) {
+        if (folders.has(d)) {
+          add(s.abs);
+          break;
+        }
+      }
+    }
+    for (const rel of await this.listFiles(present)) add(path.join(this.root, rel));
+    if (out.size > DIRTY_LIMIT) return "rescan";
+    await Promise.all(
+      added.map(async (k) => {
+        const f = out.get(k)!;
+        f.st = await fsp.lstat(f.abs).catch(() => undefined);
+      }),
+    );
+    return [...out.values()];
+  }
+
+  /** Tracked and untracked, not ignored, files under the given folders, relative to the root. */
+  private async listFiles(dirs: string[]): Promise<string[]> {
+    const out: string[] = [];
+    for (let i = 0; i < dirs.length; i += 100) {
+      const specs = dirs.slice(i, i + 100).map((d) => path.relative(this.root, d).split(path.sep).join("/"));
+      const listed = await this.git
+        .run(["--literal-pathspecs", "-c", "core.quotepath=false", "ls-files", "-c", "-o", "--exclude-standard", "-z", "--", ...specs], {
+          cwd: this.root,
+          env: this.listEnv(),
+        })
+        .catch(() => Buffer.alloc(0));
+      for (const r of listed.toString("utf8").split("\0")) if (r && !r.endsWith("/")) out.push(r);
+    }
+    return out;
   }
 
   /** Records bytes this process just wrote (Undo, Redo) without reading them back. */
