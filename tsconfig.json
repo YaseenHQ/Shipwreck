@@ -15,6 +15,6 @@
     "resolveJsonModule": true,
     "types": ["node", "vscode"]
   },
-  "include": ["src/**/*.ts", "webview/**/*.ts", "webview/**/*.tsx", "esbuild.js"],
+  "include": ["src/**/*.ts", "webview/**/*.ts", "webview/**/*.tsx", "test/**/*.ts", "vitest.config.mts", "esbuild.js"],
   "exclude": ["node_modules", "dist", "out"]
 }

@@ -738,7 +738,7 @@
     "watch": "node esbuild.js --watch",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "node scripts/attachments-check.js && node scripts/configoptions-check.js && node scripts/connection-check.js && node scripts/handoff-check.js && node scripts/ide-check.js && node scripts/lifecycle-check.js && node scripts/lifecycle-stdio-check.js && node scripts/pool-check.js && node scripts/sessionmodel-check.js && node scripts/snapshot-check.js && node scripts/threadstore-check.js && node scripts/v2-check.js",
+    "test": "vitest run && node scripts/legacy-tests.js",
     "bench": "node scripts/bench.js",
     "package": "node esbuild.js --production && vsce package --no-dependencies"
   },
