@@ -400,6 +400,28 @@ function finalBlock(links: MarkdownLinks, tok: Token, defs: Links): string {
   return html;
 }
 
+/*
+ * After a raw <code>, <kbd>, <pre> or <script> tag marked's lexer flags the
+ * following inline text `escaped` without escaping it, and its text renderer
+ * then emits it as is: a partial tag would reach the DOM while the message
+ * streams. The tail renders a copy with those flags cleared. (The parser's
+ * own `escaped` wrappers, made while rendering, hold rendered HTML and are
+ * left alone.)
+ */
+function trustNoEscaped(tok: Token): Token {
+  let flagged = false;
+  const find = (t: Token) => {
+    if (t.type === "text" && (t as Tokens.Text).escaped) flagged = true;
+  };
+  tails.plain.walkTokens([tok], find);
+  if (!flagged) return tok;
+  const copy = structuredClone(tok) as Token;
+  tails.plain.walkTokens([copy], (t) => {
+    if (t.type === "text") (t as Tokens.Text).escaped = false;
+  });
+  return copy;
+}
+
 function tailBlock(links: MarkdownLinks, block: Block, defs: Links): MdBlock {
   const tok = block.tok;
   if (block.fence || (tok.type === "code" && !fenceClosed(tok.raw))) {
@@ -413,7 +435,7 @@ function tailBlock(links: MarkdownLinks, block: Block, defs: Links): MdBlock {
       open: { lang: langOf(lang), code: text },
     };
   }
-  return { html: renderWith(tails[links], tok, defs) };
+  return { html: renderWith(tails[links], trustNoEscaped(tok), defs) };
 }
 
 function render(links: MarkdownLinks, blocks: Block[], defs: Links, final: boolean, prev?: MdBlock[]): MdBlock[] {

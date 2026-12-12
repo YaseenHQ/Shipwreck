@@ -41,7 +41,32 @@ const PIECES = [
   "> quote\n",
   "# Heading\n",
   "[ref][r]\n\n[r]: https://example.com\n",
+  "<kbd>",
+  "<code>",
+  "<img src=https&#58;//e.invalid/p.png x=",
+  "<a href=#raw>",
 ];
+
+/*
+ * Runs in the page: live markup under `.messages` that could run or load. While streaming, the
+ * streaming (last) row is checked for any raw tag at all, since its tail is escape-only; final
+ * blocks are sanitized and may keep harmless tags.
+ */
+function findLive(streaming) {
+  const rows = document.querySelectorAll(".messages .row-wrap");
+  const root = streaming ? rows[rows.length - 1] : document.querySelector(".messages");
+  if (!root) return [];
+  return [...root.querySelectorAll("*")]
+    .filter(
+      (el) =>
+        el.tagName === "SCRIPT" ||
+        (streaming && (el.tagName === "KBD" || el.getAttribute("href") === "#raw")) ||
+        (el.tagName === "IMG" && !/^data:/i.test(el.getAttribute("src") ?? "")) ||
+        [...el.attributes].some((a) => /^on/i.test(a.name)) ||
+        /^\s*javascript:/i.test(el.getAttribute("href") ?? ""),
+    )
+    .map((el) => el.outerHTML.slice(0, 80));
+}
 
 function chunks(text) {
   const out = [];
@@ -89,22 +114,22 @@ function chunks(text) {
       for (let i = 0; i < batch.length; i += 8) {
         await send(batch.slice(i, i + 8));
         if (rand() < 0.3) await page.waitForTimeout(16);
+        // The streaming tail is not sanitized: check it while it streams, not only once final.
+        assert.deepEqual(await page.evaluate(findLive, true), [], `live markup while streaming (seed ${seed})`);
       }
       await send([{ type: "entryUpsert", sessionId, entry: { id, kind: "agent", ts: Date.now(), parts: [{ type: "text", text }], streaming: false } }]);
       n += 2;
     }
     await page.waitForTimeout(300);
 
-    const report = await page.evaluate(() => {
-      const root = document.querySelector(".messages");
-      const live = [...root.querySelectorAll("*")].filter(
-        (el) => el.tagName === "SCRIPT" || [...el.attributes].some((a) => /^on/i.test(a.name)) || /^\s*javascript:/i.test(el.getAttribute("href") ?? ""),
-      );
-      return { pwned: !!window.__pwned, live: live.map((el) => el.outerHTML.slice(0, 80)), rows: root.querySelectorAll(".row-wrap").length };
-    });
+    const live = await page.evaluate(findLive, false);
+    const report = await page.evaluate(() => ({
+      pwned: !!window.__pwned,
+      rows: document.querySelector(".messages").querySelectorAll(".row-wrap").length,
+    }));
     assert.deepEqual(errors, [], `page errors (seed ${seed})`);
     assert.equal(report.pwned, false, `stream ran script (seed ${seed})`);
-    assert.deepEqual(report.live, [], `live markup from the stream (seed ${seed})`);
+    assert.deepEqual(live, [], `live markup from the stream (seed ${seed})`);
     assert.ok(report.rows < n, `all ${n} rows mounted; the list should window them (seed ${seed})`);
     console.log(`ok: ${rounds} rounds, seed ${seed}, ${report.rows} of ${n}+ rows mounted`);
   } finally {

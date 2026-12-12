@@ -27,6 +27,11 @@ const piece = fc.constantFrom(
   "<script>alert(1)</script>",
   "<img src=x onerror=alert(1)>",
   "<div>\nblock html\n</div>\n",
+  "<code>",
+  "<kbd>",
+  "<pre>",
+  "<img src=https&#58;//e/x x=",
+  "<a href=#raw>",
   "![pic](https://example.com/p.png)",
   "[js](javascript:alert(1))",
   "*",
@@ -52,9 +57,9 @@ function chunk(s: string, cuts: number[]): string[] {
 const html = (blocks: { html: string }[]) => blocks.map((b) => b.html).join("");
 
 /* Elements the source's raw HTML would create if it reached the DOM unescaped. */
-const RAW_TAGS = new Set(["SCRIPT", "B", "IMG", "IFRAME"]);
+const RAW_TAGS = new Set(["SCRIPT", "B", "IFRAME", "KBD"]);
 
-/** What in `html` came from raw HTML or could run: raw tags, classless divs, handlers, script URLs. */
+/** What in `html` came from raw HTML or could run or load: raw tags, classless divs, handlers, script URLs, remote images. */
 // Finished blocks go through DOMPurify, which happy-dom does not run faithfully; the browser does.
 function unsafe(html: string): string[] {
   const t = document.createElement("template");
@@ -62,6 +67,8 @@ function unsafe(html: string): string[] {
   const found: string[] = [];
   for (const el of t.content.querySelectorAll("*")) {
     if (RAW_TAGS.has(el.tagName) || (el.tagName === "DIV" && !el.className)) found.push(el.tagName);
+    if (el.tagName === "IMG" && !/^data:/i.test(el.getAttribute("src") ?? "")) found.push("IMG");
+    if (el.tagName === "A" && el.getAttribute("href") === "#raw") found.push("A");
     for (const at of el.attributes) if (/^on/i.test(at.name)) found.push(at.name);
     if (/^\s*javascript:/i.test(el.getAttribute("href") ?? "")) found.push("javascript:");
   }
