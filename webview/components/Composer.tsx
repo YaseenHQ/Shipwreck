@@ -12,7 +12,7 @@ import {
   useStore,
 } from "../store";
 import type { Attachment, ConfigOptionInfo, ModeInfo, UsageInfo } from "../../src/types";
-import { attachmentError, attachmentFromBytes, attachmentSizeError, imageMimeType } from "../../src/attachments";
+import { attachmentError, attachmentFromBytes, attachmentSizeError, imageMimeType } from "../../src/engine/prompt";
 import { getComposerConfig, type PlanToggle } from "../configOptions";
 import { ActivityStrip } from "./Activity";
 import { FileContextBadges } from "./FileContextBadges";

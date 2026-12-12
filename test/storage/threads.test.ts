@@ -4,7 +4,7 @@ import * as path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Entry, TxOp } from "../../src/protocol";
 import { JournalThreadStore } from "../../src/threads/journalStore";
-import { ThreadStore } from "../../src/threads/store";
+import { ThreadStore } from "./legacyThreadStore";
 import type { ChatEntry, ThreadMeta } from "../../src/types";
 import { FakeClock } from "../helpers/fakeClock";
 import { tempDir } from "./repo";

@@ -1,15 +1,14 @@
 /*
  * Agent launch bench (run by scripts/bench.js): spawn → `initialize` reply
  * for the fixture npm agent, launched the 0.1.2 way (`npx -y <pkg>` through
- * the real 0.1.2 spawnProcess, so cmd.exe on Windows) and the 0.2.0 way
+ * a shell, so cmd.exe on Windows, as 0.1.2 did) and the 0.2.0 way
  * (preinstalled, `node <entry>`), plus the process tree each one runs.
  * Everything is offline: the package is a local tarball.
  */
-import { execFileSync, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { execFileSync, spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { spawnProcess } from "../../src/acp/process";
 import { AgentInstaller } from "../../src/agents/agentInstaller";
 import { which, type MementoLike } from "../../src/agents/util";
 import type { LaunchSpec } from "../../src/protocol";
@@ -94,9 +93,10 @@ export async function benchAgentLaunch(o: { root: string; runs?: number; legacyR
     const { spec } = await installer.launch("fixture");
     const preinstalled = await measure(spec, workspace, (o.runs ?? 9) + 1);
 
-    // 0.1.2: the record is `npx -y <pkg>` (here `--package=<tgz> <bin>`, as npx needs for a tarball), spawned through the 0.1.2 spawnProcess.
+    // 0.1.2: the record is `npx -y <pkg>` (here `--package=<tgz> <bin>`, as npx needs for a tarball), spawned through a shell as 0.1.2 did.
     const legacySpec: LaunchSpec = { command: process.platform === "win32" ? "npx.cmd" : "npx", args: ["-y", `--package=${tgz}`, "shipwreck-fixture-agent"], env };
-    const legacySpawn = (s: LaunchSpec, cwd: string) => spawnProcess(s.command, s.args, { cwd, env: s.env }) as ChildProcessWithoutNullStreams;
+    const legacySpawn = (s: LaunchSpec, cwd: string) =>
+      spawn(s.command, s.args, { cwd, env: { ...process.env, ...s.env }, shell: process.platform === "win32", windowsHide: true }) as ChildProcessWithoutNullStreams;
     await spawnAndInitialize(legacySpec, workspace, { spawn: legacySpawn, timeoutMs: 120_000 }); // cold npx cache, not counted
     const legacy = await measure(legacySpec, workspace, (o.legacyRuns ?? 3) + 1, legacySpawn);
 

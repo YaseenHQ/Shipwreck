@@ -1,7 +1,7 @@
 import * as fs from "fs/promises";
 import * as path from "path";
 import { createHash } from "crypto";
-import type { ChatEntry, ThreadMeta } from "../types";
+import type { ChatEntry, ThreadMeta } from "../../src/types";
 
 const DEBOUNCE_MS = 500;
 

@@ -2,7 +2,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { transformSync } from "esbuild";
 import { describe, expect, expectTypeOf, it } from "vitest";
-import type { LaunchSpec as InstallerLaunchSpec } from "../../src/installer";
 import type {
   AgentClient,
   AnyHostMsg,
@@ -266,7 +265,6 @@ describe("contracts v1", () => {
   });
 
   it("stays compatible with the legacy shapes it replaces", () => {
-    expectTypeOf<InstallerLaunchSpec>().toMatchTypeOf<LaunchSpec>();
     expectTypeOf<AgentDescriptor["iconUri"]>().toEqualTypeOf<string | undefined>();
     // Legacy messages stay valid in both directions until Phase C.
     expectTypeOf<WebviewMessage>().toMatchTypeOf<ViewMsg>();
