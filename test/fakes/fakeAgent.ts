@@ -28,6 +28,8 @@ export interface FakeOptions {
   omitReplayComplete?: boolean;
   /** v1: advertise the `_session/steering` extension. Default true. */
   steering?: boolean;
+  /** v2 session capabilities to advertise. Default all true. */
+  caps?: { mcpStdio?: boolean; mcpHttp?: boolean; additionalDirectories?: boolean };
 }
 
 export interface FakeStats {
@@ -40,6 +42,8 @@ export interface FakeStats {
   /** `$/cancel_request` the agent sent for its own pending requests. */
   cancelledRequests: number;
   writes: { path: string; content: string }[];
+  /** Params of every `session/new`, `session/resume` and `session/load`. */
+  setups: Record<string, unknown>[];
 }
 
 type Block = { type: string; text?: string };
@@ -55,6 +59,7 @@ export function fakeAgent(o: FakeOptions = {}): { connect(stream: acp.Stream): u
     steered: [],
     cancelledRequests: 0,
     writes: [],
+    setups: [],
   };
   const shared = { authed: !o.authRequired, firstInitDone: false };
   const versions = o.versions ?? [1, 2];
@@ -121,6 +126,8 @@ interface V2Session {
   keys: Map<string, string>;
   history: v2.SessionUpdate[];
   cancel?: () => void;
+  /** session/cancel arrived before the turn installed its cancel hook. */
+  cancelRequested?: boolean;
   pending: AbortController[];
   title?: string;
   mode: string;
@@ -157,7 +164,8 @@ function fakeV2(o: FakeOptions, stats: FakeStats, shared: { authed: boolean }) {
     if (!s) throw acp.RequestError.sessionNotFound(id);
     return s;
   };
-  const mcpCaps: v2.McpCapabilities = { stdio: {}, http: {} };
+  const c = { mcpStdio: true, mcpHttp: true, additionalDirectories: true, ...o.caps };
+  const mcpCaps: v2.McpCapabilities = { ...(c.mcpStdio ? { stdio: {} } : {}), ...(c.mcpHttp ? { http: {} } : {}) };
 
   return v2
     .agent({ name: "fake-v2" })
@@ -170,7 +178,7 @@ function fakeV2(o: FakeOptions, stats: FakeStats, shared: { authed: boolean }) {
           mcp: mcpCaps,
           delete: {},
           title: {},
-          additionalDirectories: {},
+          ...(c.additionalDirectories ? { additionalDirectories: {} } : {}),
         },
         auth: { status: {} },
       },
@@ -187,6 +195,7 @@ function fakeV2(o: FakeOptions, stats: FakeStats, shared: { authed: boolean }) {
     })
     .onRequest(v2.methods.agent.auth.status, () => ({ state: shared.authed ? "authenticated" : "unauthenticated" }))
     .onRequest(v2.methods.agent.session.new, (ctx) => {
+      stats.setups.push(ctx.params as Record<string, unknown>);
       if (!shared.authed) {
         stats.failedSessionNew++;
         throw acp.RequestError.authRequired();
@@ -207,6 +216,7 @@ function fakeV2(o: FakeOptions, stats: FakeStats, shared: { authed: boolean }) {
       return { sessionId: s.id, configOptions: v2ConfigOptions(s), availableCommands: V2_COMMANDS };
     })
     .onRequest(v2.methods.agent.session.resume, async (ctx) => {
+      stats.setups.push(ctx.params as Record<string, unknown>);
       const s = get(ctx.params.sessionId);
       const up = (u: v2.SessionUpdate) => ctx.client.notify(v2.methods.client.session.update, { sessionId: s.id, update: u });
       if (ctx.params.replayFrom) {
@@ -265,7 +275,8 @@ function fakeV2(o: FakeOptions, stats: FakeStats, shared: { authed: boolean }) {
     .onNotification(v2.methods.agent.session.cancel, (ctx) => {
       const s = sessions.get(ctx.params.sessionId);
       for (const p of s?.pending ?? []) p.abort();
-      s?.cancel?.();
+      if (s?.cancel) s.cancel();
+      else if (s?.busy) s.cancelRequested = true;
     })
     .onRequest(v2.methods.agent.session.prompt, async (ctx) => {
       const s = get(ctx.params.sessionId);
@@ -301,11 +312,13 @@ async function runV2Turn(
     await up({ sessionUpdate: "state_update", state: "idle", stopReason, ...extra } as v2.SessionUpdate);
     s.busy = false;
     s.cancel = undefined;
+    s.cancelRequested = false;
     s.held.shift()?.();
   };
   const say = (msg: string, messageId = "a1") => up({ sessionUpdate: "agent_message_chunk", messageId, content: { type: "text", text: msg } });
   switch (word) {
     case "wait_for_cancel":
+      if (s.cancelRequested) return idle("cancelled");
       s.cancel = () => void idle("cancelled");
       return;
     case "permission": {
@@ -378,6 +391,11 @@ async function runV2Turn(
       await up({ sessionUpdate: "terminal_update", terminalId: "term1", output: { data: b64("snapshot ✓") }, exitStatus: { exitCode: 0 } });
       return idle("end_turn");
     }
+    case "cancellable":
+      // A tool call and a terminal that stay open and cancellable after the turn.
+      await up({ sessionUpdate: "tool_call_update", toolCallId: "t5", title: "Index", kind: "search", status: "in_progress", capabilities: { cancel: {} } });
+      await up({ sessionUpdate: "terminal_update", terminalId: "tc1", command: "watch", cwd: s.cwd, capabilities: { cancel: {} } });
+      return idle("end_turn");
     case "background":
       await up({ sessionUpdate: "terminal_update", terminalId: "bg1", command: "npm run dev", cwd: s.cwd, capabilities: { cancel: {} } });
       await idle("end_turn", { background: [{ type: "terminal", terminalId: "bg1" }, { type: "_vendor_job", id: "x" }] });
@@ -472,6 +490,7 @@ function fakeV1(o: FakeOptions, stats: FakeStats, shared: { authed: boolean }) {
     })
     .onRequest(acp.methods.agent.auth.status, () => ({ state: shared.authed ? "authenticated" : "unauthenticated" }))
     .onRequest(acp.methods.agent.session.new, (ctx) => {
+      stats.setups.push(ctx.params as Record<string, unknown>);
       if (!shared.authed) {
         stats.failedSessionNew++;
         throw acp.RequestError.authRequired();
