@@ -45,13 +45,64 @@ export type BlobValue = { kind: "patch"; text: string } | { kind: "texts"; path:
 
 /* ---------------- legacy entries ---------------- */
 
-/* 0.1.x diffs carry both texts inline. They stay in the webview under a local ref. */
-const localBlobs = new Map<string, BlobValue>();
-const LOCAL = "local:";
+/*
+ * 0.1.x diffs carry both texts inline. They stay in the webview under a
+ * local ref, one per distinct diff: every upsert of a tool call is a fresh
+ * copy, so a diff is found again by its content and keeps its ref (and the
+ * view its loaded body). Least recently used first, bounded by characters.
+ */
+type Texts = Extract<BlobValue, { kind: "texts" }>;
+interface LocalBlob {
+  ref: BlobRef;
+  value: Texts;
+}
+export const LOCAL_BLOB_PREFIX = "local:";
+const LOCAL_CHARS = 16_000_000;
+const localBlobs = new Map<string, LocalBlob>();
+/* Ref ids by new text: the cheap first key of a lookup. */
+const localByNewText = new Map<string, string[]>();
+let localChars = 0;
 let localSeq = 0;
 
+const textsChars = (v: Texts) => v.path.length + (v.oldText?.length ?? 0) + v.newText.length;
+
+function touch(id: string): LocalBlob | undefined {
+  const b = localBlobs.get(id);
+  if (b) {
+    localBlobs.delete(id);
+    localBlobs.set(id, b);
+  }
+  return b;
+}
+
+function localRef(path: string, oldText: string | null, newText: string): BlobRef {
+  const ids = localByNewText.get(newText);
+  const same = ids?.find((id) => {
+    const v = localBlobs.get(id)!.value;
+    return v.path === path && v.oldText === oldText;
+  });
+  if (same) return touch(same)!.ref;
+  const id = `${LOCAL_BLOB_PREFIX}${++localSeq}`;
+  const value: Texts = { kind: "texts", path, oldText, newText };
+  const ref = { id, bytes: (oldText?.length ?? 0) + newText.length };
+  localBlobs.set(id, { ref, value });
+  localChars += textsChars(value);
+  if (ids) ids.push(id);
+  else localByNewText.set(newText, [id]);
+  // Old diffs are only reachable through entries scrolled far back; the newest always stays.
+  while (localChars > LOCAL_CHARS && localBlobs.size > 1) {
+    const [oldest, b] = localBlobs.entries().next().value as [string, LocalBlob];
+    localBlobs.delete(oldest);
+    localChars -= textsChars(b.value);
+    const rest = localByNewText.get(b.value.newText)!.filter((x) => x !== oldest);
+    if (rest.length) localByNewText.set(b.value.newText, rest);
+    else localByNewText.delete(b.value.newText);
+  }
+  return ref;
+}
+
 export function localBlob(ref: BlobRef): BlobValue | undefined {
-  return ref.id.startsWith(LOCAL) ? localBlobs.get(ref.id) : undefined;
+  return ref.id.startsWith(LOCAL_BLOB_PREFIX) ? touch(ref.id)?.value : undefined;
 }
 
 /* Lines with their terminators, as the diff library splits them: "a" and "a\n" differ. */
@@ -111,9 +162,6 @@ function legacyDiffStats(oldText: string | null | undefined, newText: string): {
   return stats;
 }
 
-/* One local ref per diff body, so repeated upserts of a tool call reuse it. */
-const refByText = new WeakMap<object, BlobRef>();
-
 function legacyContent(c: ToolCallContentState): ToolContentView {
   switch (c.type) {
     case "content":
@@ -121,15 +169,7 @@ function legacyContent(c: ToolCallContentState): ToolContentView {
     case "terminal":
       return { type: "terminal", terminalId: c.terminalId };
     case "diff": {
-      let ref = refByText.get(c);
-      if (!ref) {
-        const id = `${LOCAL}${++localSeq}`;
-        localBlobs.set(id, { kind: "texts", path: c.path, oldText: c.oldText ?? null, newText: c.newText });
-        // Old refs are only reachable through entries that were replaced; keep the last 500.
-        if (localBlobs.size > 500) localBlobs.delete(localBlobs.keys().next().value as string);
-        ref = { id, bytes: (c.oldText?.length ?? 0) + c.newText.length };
-        refByText.set(c, ref);
-      }
+      const ref = localRef(c.path, c.oldText ?? null, c.newText);
       const change: DiffChange = { operation: c.oldText == null ? "add" : "modify", path: c.path, fileType: "text" };
       return { type: "diff", changes: [change], patchRef: ref, stats: legacyDiffStats(c.oldText, c.newText) };
     }

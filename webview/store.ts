@@ -31,7 +31,7 @@ import type {
 } from "../src/types";
 import type { BackgroundItem, BlobRef, Entry, EntryKey, ProtocolVersion, QueueItem, SessionState } from "../src/protocol/domain";
 import type { HostMsg, HostState, SliceName, TxOp, ViewMsg } from "../src/protocol/view";
-import { authMethodInfo, legacyEntry, localBlob, sessionMeta, type BlobValue, type ViewEntry } from "./model";
+import { authMethodInfo, legacyEntry, LOCAL_BLOB_PREFIX, localBlob, sessionMeta, type BlobValue, type ViewEntry } from "./model";
 
 /* ================= host bridge ================= */
 
@@ -490,6 +490,8 @@ const blobRequests = new Map<string, Promise<BlobValue>>();
 export function getBlob(ref: BlobRef): Promise<BlobValue> {
   const local = localBlob(ref) ?? blobs.get(ref.id);
   if (local) return Promise.resolve(local);
+  // A 0.1.x diff dropped from the local store: the host has no copy to ask for.
+  if (ref.id.startsWith(LOCAL_BLOB_PREFIX)) return Promise.reject(new Error("This diff is no longer available."));
   let p = blobRequests.get(ref.id);
   if (!p) {
     p = request({ type: "blob.get", ref, requestId: newRequestId() }).then((r) => {
