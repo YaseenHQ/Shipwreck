@@ -21,7 +21,7 @@ import { DirtySet } from "./watcher";
 /** Files larger than this are tracked by id only; their contents are not kept for Undo. */
 export const MAX_STORED_BYTES = 8 * 1024 * 1024;
 const SCAN_CONCURRENCY = 32;
-const STAT_CACHE_VERSION = 1;
+const STAT_CACHE_VERSION = 2;
 
 /** Never worth tracking in a folder that is not a Git repository. */
 const SHADOW_EXCLUDES = [
@@ -57,6 +57,8 @@ export class RootStore {
   /** Serializes scans and dirty refreshes of this folder. */
   private tail: Promise<unknown> = Promise.resolve();
   lastScanMs = 0;
+  /** Files the last full scan had to read and hash (the rest matched the stat cache). */
+  lastScanHashed = 0;
 
   constructor(
     readonly root: string,
@@ -169,6 +171,7 @@ export class RootStore {
     const next = new Map<string, FileState>();
     const list = [...rels];
     let i = 0;
+    let hashed = 0;
     const worker = async () => {
       while (i < list.length) {
         const rel = list[i++];
@@ -185,6 +188,7 @@ export class RootStore {
           next.set(pathKey(abs), { abs, id: c.id, size: st.size, mtimeMs: st.mtimeMs });
           continue;
         }
+        hashed++;
         const s = await this.hashFile(abs);
         if (s) next.set(pathKey(abs), s);
       }
@@ -199,6 +203,7 @@ export class RootStore {
     this.baseline.clear();
     for (const [k, v] of next) this.baseline.set(k, v);
     this.lastScanMs = Date.now() - started;
+    this.lastScanHashed = hashed;
     await this.saveStatCache(started).catch(() => undefined);
   }
 
@@ -340,7 +345,8 @@ export class RootStore {
     const files: [string, number, number, string][] = [];
     for (const s of this.baseline.values()) {
       if (s.mtimeMs >= scanStarted - 2000) continue;
-      files.push([path.relative(this.root, s.abs), s.size, s.mtimeMs, s.id]);
+      // Keyed like `git ls-files` prints paths, which the scan looks them up by.
+      files.push([path.relative(this.root, s.abs).split(path.sep).join("/"), s.size, s.mtimeMs, s.id]);
     }
     const tmp = `${this.statCacheFile()}.tmp-${process.pid}`;
     await fsp.writeFile(tmp, JSON.stringify({ v: STAT_CACHE_VERSION, root: this.key, files }));
