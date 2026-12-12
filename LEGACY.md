@@ -15,3 +15,9 @@ replaces; nothing here is removed before its replacement is wired.
 | `shipwreck.codeLens.todo` setting (still read by `src/editorIntegration.ts`) | `shipwreck.todoCodeLens` (default off) | WP0 |
 | `"when": "false"` Command Palette entries for the commands declared in 0.2.0 | the commands' registrations | WP0 |
 | Webview bundle `format: "iife"` in `esbuild.js` | `format: "esm"` with `splitting: true`, together with `type="module"` on the script tag and the CSP in `src/host/html.ts`, and the preview harness | WP0 |
+| `RegistryService` in `src/registry.ts` (fetches on every activation, unconditional GET, fires on every refresh) | `RegistryStore` in `src/agents/registryStore.ts`, reached through `AgentService` (`src/agents/service.ts`) | WP6 |
+| `IconService` in `src/icons.ts` (inline SVG data URIs, every icon fetched when descriptors are built) | `IconStore` in `src/agents/iconStore.ts` and `AgentDescriptor.iconUri`; the sanitizer already lives in `src/agents/svg.ts` | WP6 |
+| `Installer` in `src/installer.ts` (npx/uvx records run `npx.cmd`/`uvx.exe` on every launch, descriptors rebuilt per call). Its binary path already uses the 0.2.0 download/extract pipeline | `AgentInstaller`, `AgentCatalog` and `AgentService` in `src/agents/` | WP6 |
+| `LaunchSpec`, `npxCommand`, `uvxCommand` and `commandExists` exports of `src/installer.ts` (`test/protocol/contract.test.ts` imports this `LaunchSpec`) | `LaunchSpec` in `src/protocol/agent.ts`; PATH lookup via `which` in `src/agents/util.ts` | WP6 |
+| `which` in `src/agents/util.ts` duplicates `findOnPath` in `src/acp/process.ts` | one PATH lookup, kept wherever the 0.2.0 launcher settles | WP6 |
+| 0.1.x cache files in globalStorage: `registry-cache.json` and `icons/<id>.svg` | `registry/{registry.json,meta.json}` and `icons/index.json` plus hashed icon files; delete the old files once | WP6 |
