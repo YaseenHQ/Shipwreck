@@ -69,6 +69,14 @@ export interface ChangeTrackerPort {
   ): Promise<RevertResult>;
   /** Accept the changes; they leave the pending set. */
   keep(threadId: string, turnIds: string[], path?: string): Promise<void>;
+  /** Record the session's turns under `threadId` (begin/finish are keyed by session, review/revert by thread). */
+  bindThread?(sessionId: string, threadId: string): void;
+  /** Put back what `revert` undid. */
+  redo?(threadId: string, turnIds: string[], path?: string): Promise<RevertResult>;
+  /** Open the folders' stores ahead of the first turn, so the full scan is not on the send path. */
+  prepare?(roots: string[]): Promise<void>;
+  /** Drop the thread's change records. */
+  deleteThread?(threadId: string): Promise<void>;
 }
 
 /* ================= thread storage (WP4) ================= */
@@ -103,6 +111,11 @@ export interface ThreadStorePort {
   getBlob(ref: BlobRef): Promise<Uint8Array | undefined>;
 
   flush(): Promise<void>;
+  /** Keep a thread resident (live session or open view). */
+  pin?(threadId: string): void;
+  unpin?(threadId: string): void;
+  /** Flush, then close open journal files. */
+  dispose?(): Promise<void>;
 }
 
 /* ================= IDE services (WP5) ================= */
@@ -128,6 +141,8 @@ export interface FixRequest {
 }
 
 export interface IdeServicesPort {
+  /** Resolves once the HTTP endpoint is bound (or will not be); await before the first `mcpServersFor`. */
+  ready?(): Promise<void>;
   /**
    * The IDE MCP server for a session: http when `caps.mcpHttp` and the
    * `shipwreck.ide.mcpTransport` setting allow it, else stdio with an
@@ -156,6 +171,8 @@ export interface AgentProfile {
     configId: string;
     values: { value: string; name: string; description?: string | null; group?: string }[];
     currentValue?: string;
+    /** The model the user picked last; applied to new sessions. */
+    preferredValue?: string;
   };
   checkedAt: number;
 }

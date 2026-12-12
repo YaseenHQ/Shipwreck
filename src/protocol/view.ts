@@ -29,6 +29,8 @@ import type {
   Attachment,
   ConnectionStatus,
   EditorContext,
+  FileContext,
+  MentionResult,
   HostMessage as LegacyHostMessage,
   SessionSummary as LegacySessionSummary,
   ThreadActivity,
@@ -159,6 +161,10 @@ export type ViewMsg =
   /** Only while the entry's `canCancel` holds. */
   | { type: "tool.cancel"; threadId: string; toolCallId: string; requestId?: string }
   | { type: "terminal.cancel"; threadId: string; terminalId: string; requestId?: string }
+  /** Stop one subagent (child session) while its roster entry's `canCancel` holds. */
+  | { type: "subagent.cancel"; threadId: string; childSessionId: string; requestId?: string }
+  /** Run a notice's `action.command`; only Shipwreck's own commands are accepted. */
+  | { type: "command.run"; command: string; requestId?: string }
   /** The 0.1.x messages, now addressable. */
   | (LegacyWebviewMessage & { requestId?: string; threadId?: string });
 
@@ -191,7 +197,15 @@ export type HostMsg =
       exit?: { code?: number | null; signal?: string | null };
     }
   | { type: "result"; requestId: string; ok: boolean; error?: string; data?: unknown }
-  | { type: "notice"; level: "info" | "warning" | "error"; text: string; action?: { label: string; command: string } };
+  | { type: "notice"; level: "info" | "warning" | "error"; text: string; action?: { label: string; command: string } }
+  /** Move the view to a screen, or focus the composer. */
+  | { type: "ui"; action: "openCatalog" | "openHistory" | "closeView" | "focusComposer" }
+  /** Attachments for the composer ("Add to chat", drops). */
+  | { type: "attach"; attachments: Attachment[] }
+  /** Badges for a file the composer shows (answer to `watchFiles`, then on change). */
+  | { type: "fileContext"; uri: string; context: FileContext }
+  /** Answer to `mentionSearch`. */
+  | { type: "mentions"; results: MentionResult[] };
 
 /** What a view may receive until Phase C removes the legacy messages. */
 export type AnyHostMsg = HostMsg | LegacyHostMessage;

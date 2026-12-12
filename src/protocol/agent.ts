@@ -47,6 +47,11 @@ export interface AgentCaps {
   list: boolean;
   /** Reattach to a session: v2 `session/resume`; v1 `session/load` or resume. */
   resume: boolean;
+  /**
+   * A prompt sent during a turn steers it instead of waiting (O3): always on
+   * v2; on v1 only when `initialize._meta.steering.supported` is set.
+   */
+  steering?: boolean;
 }
 
 /**
@@ -177,6 +182,17 @@ export interface TraceFrame {
   id?: string | number;
   /** Present only at `verbose`; prompt content is redacted at `messages`. */
   body?: unknown;
+  /** The session the frame belongs to, when it names one (O5). */
+  session?: string;
+  /** `mcp` for IDE MCP traffic; ACP otherwise (O5). */
+  protocol?: "acp" | "mcp";
+}
+
+/** v1 `fs/*` served by the client (buffer-aware reads and writes). */
+export interface ClientFsPort {
+  /** 1-based `line`; `limit` lines. */
+  read(path: string, line?: number | null, limit?: number | null): Promise<string>;
+  write(path: string, content: string): Promise<void>;
 }
 
 export interface AgentClient {
@@ -195,6 +211,10 @@ export interface AgentClient {
   onTrace(cb: (f: TraceFrame) => void): Disposable;
   /** Applies live; starts `off`. */
   setTrace(level: TraceLevel): void;
+  /** Any inbound frame; the pool's stall guard reads it. */
+  onTraffic?(cb: () => void): Disposable;
+  /** v1 client terminals still running; they keep the agent busy. */
+  onTerminalsRunning?(cb: (running: number) => void): Disposable;
 
   newSession(p: { cwd: string; additionalDirectories?: string[]; mcpServers: McpServerSpec[] }): Promise<SessionSetup>;
   /**

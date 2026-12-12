@@ -332,7 +332,8 @@ export type DomainEvent =
       sessionId: string;
       state: SessionState;
       stopReason?: StopReason | null;
-      error?: { code?: number; message: string };
+      /** `data` is the agent's `error.data`, kept verbatim (O4). */
+      error?: { code?: number; message: string; data?: unknown };
       background?: BackgroundItem[];
     }
   | { t: "plan.upsert"; sessionId: string; planId: string; body: PlanBody }
@@ -497,6 +498,8 @@ export type Entry = EntryBase &
         parts: Part[];
         /** Client-side delivery of a prompt: `inserted` = the agent accepted it (`v2/prompt-lifecycle`). */
         delivery?: "queued" | "sending" | "inserted" | "failed";
+        /** Why `delivery` is `failed`: `lost` means no answer came, so the agent may have it. */
+        deliveryError?: { lost: boolean; message: string };
       }
     | { kind: "agent_message" | "agent_thought"; messageId: string; parts: Part[] }
     | {
@@ -513,6 +516,8 @@ export type Entry = EntryBase &
         canCancel: boolean;
         /** Listed in the last reported `background`. */
         background?: boolean;
+        /** The tool call's top-level `_meta`, as last patched. */
+        meta?: Meta;
       }
     | { kind: "plan"; planId: string; body: PlanBody }
     | {

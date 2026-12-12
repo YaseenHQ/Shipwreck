@@ -198,6 +198,8 @@ const viewMsgs: Samples<NewViewMsg, "type"> = {
   "queue.sendNow": { type: "queue.sendNow", threadId: "t", itemId: "q" },
   "tool.cancel": { type: "tool.cancel", threadId: "t", toolCallId: "c" },
   "terminal.cancel": { type: "terminal.cancel", threadId: "t", terminalId: "x" },
+  "subagent.cancel": { type: "subagent.cancel", threadId: "t", childSessionId: "c" },
+  "command.run": { type: "command.run", command: "shipwreck.authenticate" },
 };
 
 const hostMsgs: Samples<HostMsg, "type"> = {
@@ -210,6 +212,10 @@ const hostMsgs: Samples<HostMsg, "type"> = {
   "term.state": { type: "term.state", terminalId: "x", exit: { code: 0 } },
   result: { type: "result", requestId: "r", ok: true },
   notice: { type: "notice", level: "error", text: "Agent crashed", action: { label: "Restart", command: "shipwreck.openChat" } },
+  ui: { type: "ui", action: "focusComposer" },
+  attach: { type: "attach", attachments: [{ uri: "file:///a.ts", name: "a.ts", kind: "file" }] },
+  fileContext: { type: "fileContext", uri: "file:///a.ts", context: { diagnostics: { error: 0, warning: 0, items: [] } } },
+  mentions: { type: "mentions", results: [] },
 };
 
 describe("contracts v1", () => {

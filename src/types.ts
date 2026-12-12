@@ -28,6 +28,16 @@ export interface AgentDescriptor {
   requires?: "node" | "uv" | null;
   /** An install started from the chat is still running. */
   installing?: boolean;
+  installedVersion?: string;
+  /** Installed, and the registry lists a newer version. */
+  updateAvailable?: boolean;
+  /** No usable distribution on this machine; the entry is greyed out. */
+  unavailableReason?: string;
+  licenseUrl?: string;
+  /** The registry published a checksum and the download matched it. */
+  verified?: boolean;
+  /** An x86_64 build running under emulation. */
+  emulated?: boolean;
 }
 
 export interface InstalledAgentRecord {
@@ -41,6 +51,15 @@ export interface InstalledAgentRecord {
   args: string[];
   env?: Record<string, string>;
   installedAt: number;
+  sha256?: string;
+  verified?: boolean;
+  platformKey?: string;
+  emulated?: boolean;
+  runner?: "node" | "exec" | "interpreter";
+  /** Folders of replaced versions, deleted once this version has started. */
+  retired?: string[];
+  /** Token of the launch confirmation the user accepted. */
+  launchAccepted?: string;
 }
 
 export interface CustomAgentConfig {
@@ -279,7 +298,8 @@ export interface FileContext {
 export interface EditorContext extends FileContext {
   uri: string;
   name: string;
-  selection?: { range: { startLine: number; endLine: number }; text: string };
+  /** `omitted`: over the size cap, so only the range travels (as a resource link). */
+  selection?: { range: { startLine: number; endLine: number }; text: string; omitted?: true };
 }
 
 interface AttachmentBase {
