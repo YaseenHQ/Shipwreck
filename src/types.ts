@@ -420,11 +420,7 @@ export type WebviewMessage =
   | { type: "cancel" }
   | { type: "selectAgent"; agentId: string }
   | { type: "newSession" }
-  | { type: "listSessions" }
   | { type: "route"; view: "chat" | "catalog" | "threads" }
-  | { type: "loadSession"; sessionId: string }
-  | { type: "deleteSession"; sessionId: string }
-  | { type: "closeSession" }
   | { type: "openThread"; threadId: string }
   | { type: "deleteThread"; threadId: string }
   | { type: "renameThread"; threadId: string; title: string }

@@ -26,6 +26,8 @@ export interface SessionsPort {
   onThreadState(cb: <K extends keyof ThreadState>(threadId: string, slice: K, value: ThreadState[K]) => void): Disposable;
   /** Every view message the host does not handle itself; the return value is the `result` data. */
   handle(msg: ViewMsg, from: ViewContext): unknown;
+  /** A view now shows `threadId`; send it what lives outside the transcript (terminal output). */
+  joined?(viewId: string, threadId: string): void;
 }
 
 export interface ControllerDeps {
@@ -48,7 +50,11 @@ export class HostController implements Disposable {
   constructor(private readonly deps: ControllerDeps) {
     this.state = deps.state ?? new HostStateStore();
     this.hub = new ViewHub(
-      { state: (t) => this.fullState(t), tail: (t) => deps.sessions.tail(t) },
+      {
+        state: (t) => this.fullState(t),
+        tail: (t) => deps.sessions.tail(t),
+        joined: (viewId, threadId) => deps.sessions.joined?.(viewId, threadId),
+      },
       (msg, from) => this.onViewMessage(msg, from),
       deps.clock,
       deps.log,
@@ -97,6 +103,18 @@ export class HostController implements Disposable {
     for (const v of this.hub.list()) if (v.kind === "sidebar") this.hub.bind(v.viewId, threadId);
     this.state.update("threads", { activeThreadId: threadId });
     return true;
+  }
+
+  /** Point every sidebar view at `threadId` now; the caller has opened it. */
+  setFocus(threadId: string | undefined): void {
+    this.focused = threadId;
+    for (const v of this.hub.list()) if (v.kind === "sidebar") this.hub.bind(v.viewId, threadId);
+  }
+
+  /** Show a thread in a view: a panel rebinds, the sidebar (or no view) refocuses. */
+  show(viewId: string | undefined, threadId: string): void {
+    if (viewId && this.hub.kindOf(viewId) === "panel") this.hub.bind(viewId, threadId);
+    else this.setFocus(threadId);
   }
 
   dispose(): void {

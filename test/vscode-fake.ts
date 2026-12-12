@@ -117,6 +117,9 @@ export const workspace = {
   onDidChangeWorkspaceFolders: noopEvent,
   onDidChangeTextDocument: noopEvent,
   onDidChangeConfiguration: noopEvent,
+  onDidOpenTextDocument: noopEvent,
+  onDidCloseTextDocument: noopEvent,
+  registerTextDocumentContentProvider: () => new Disposable(),
   createFileSystemWatcher: () => ({
     onDidCreate: noopEvent,
     onDidChange: noopEvent,
@@ -140,7 +143,21 @@ export const window = {
   showTextDocument: async () => ({ selection: undefined }),
   createWebviewPanel: () => ({ webview: { postMessage: async () => true }, dispose: () => {} }),
   createTerminal: () => ({ show: () => {}, sendText: () => {}, dispose: () => {} }),
-  createOutputChannel: () => ({ appendLine: () => {}, dispose: () => {} }),
+  createOutputChannel: () => ({
+    appendLine: () => {},
+    info: () => {},
+    warn: () => {},
+    error: () => {},
+    show: () => {},
+    dispose: () => {},
+  }),
+  createStatusBarItem: () => ({ text: "", show: () => {}, hide: () => {}, dispose: () => {} }),
+  createTreeView: () => ({ badge: undefined as unknown, dispose: () => {} }),
+  showSaveDialog: async () => undefined,
+  showInputBox: async () => undefined,
+  withProgress: async (_o: unknown, task: (p: { report(): void }) => unknown) => task({ report: () => {} }),
+  onDidChangeWindowState: noopEvent,
+  onDidCloseTerminal: noopEvent,
   registerWebviewViewProvider: () => new Disposable(),
   registerFileDecorationProvider: () => new Disposable(),
   onDidChangeActiveTextEditor: noopEvent,
@@ -172,7 +189,7 @@ export const env = {
   clipboard: { readText: async () => "", writeText: async () => {} },
 };
 
-export const extensions = { getExtension: () => undefined };
+export const extensions = { getExtension: () => undefined, onDidChange: noopEvent };
 
 export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 } as const;
 export const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 } as const;
@@ -209,8 +226,22 @@ export class TabInputTextDiff {
   constructor(readonly original: unknown, readonly modified: unknown) {}
 }
 export class ThemeIcon {
+  constructor(readonly id: string, readonly color?: unknown) {}
+}
+export class ThemeColor {
   constructor(readonly id: string) {}
 }
+export const TreeItemCollapsibleState = { None: 0, Collapsed: 1, Expanded: 2 } as const;
+export class TreeItem {
+  id?: string;
+  description?: string;
+  tooltip?: string;
+  iconPath?: unknown;
+  contextValue?: string;
+  command?: unknown;
+  constructor(readonly label: string, readonly collapsibleState?: number) {}
+}
+export const ProgressLocation = { SourceControl: 1, Window: 10, Notification: 15 } as const;
 export class Position {
   constructor(readonly line: number, readonly character: number) {}
 }
@@ -232,3 +263,8 @@ export class Selection {
 }
 export class CodeAction {}
 export class CodeLens {}
+export const comments = {
+  createCommentController: () => ({ commentingRangeProvider: undefined as unknown, options: undefined as unknown, dispose: () => {}, createCommentThread: () => ({ dispose: () => {} }) }),
+};
+export const CommentMode = { Editing: 0, Preview: 1 } as const;
+export const CommentThreadCollapsibleState = { Collapsed: 0, Expanded: 1 } as const;

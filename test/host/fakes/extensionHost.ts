@@ -11,11 +11,11 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { vi } from "vitest";
 import * as vscode from "vscode";
-import { activate } from "../../../src/extension";
-import type { HostMessage, WebviewMessage } from "../../../src/types";
+import { activate, deactivate } from "../../../src/extension";
+import type { HostMsg, ViewMsg } from "../../../src/protocol";
 import { fake, resetFake } from "../../vscode-fake";
 import { fakeAgents, fakeCommand, FakeAgents } from "./fakeAgent";
-import { applyLegacy, emptyScreen, type Screen } from "./screen";
+import { ViewModel, type Screen } from "./screen";
 
 type Callback = (...args: never[]) => unknown;
 
@@ -39,9 +39,10 @@ const memento = (): Memento => {
 
 /** One chat webview (sidebar view or editor panel) as the host sees it. */
 export class FakeChatView {
-  readonly posted: HostMessage[] = [];
-  readonly screen: Screen = emptyScreen();
-  private receive: ((m: WebviewMessage) => unknown) | undefined;
+  readonly posted: HostMsg[] = [];
+  private readonly model = new ViewModel();
+  readonly screen: Screen = this.model.screen;
+  private receive: ((m: ViewMsg) => unknown) | undefined;
   private readonly visibility = new vscode.EventEmitter<void>();
   private readonly disposal = new vscode.EventEmitter<void>();
   private requestSeq = 0;
@@ -52,12 +53,12 @@ export class FakeChatView {
     html: "",
     cspSource: "vscode-webview://fake",
     asWebviewUri: (u: unknown) => u,
-    postMessage: async (m: HostMessage) => {
+    postMessage: async (m: HostMsg) => {
       this.posted.push(m);
-      applyLegacy(this.screen, m);
+      this.model.apply(m);
       return true;
     },
-    onDidReceiveMessage: (cb: (m: WebviewMessage) => unknown) => {
+    onDidReceiveMessage: (cb: (m: ViewMsg) => unknown) => {
       this.receive = cb;
       return new vscode.Disposable(() => (this.receive = undefined));
     },
@@ -71,15 +72,32 @@ export class FakeChatView {
       viewType,
       webview: this.webview,
       onDidChangeVisibility: this.visibility.event,
+      // Editor panels report visibility as a view-state change.
+      onDidChangeViewState: this.visibility.event,
       onDidDispose: this.disposal.event,
       show: () => undefined,
+      reveal: () => undefined,
+      title: "",
+      iconPath: undefined as unknown,
     };
     Object.defineProperty(view, "visible", { get: () => this.visible, enumerable: true });
     this.view = view as unknown as typeof this.view;
   }
 
+  /** The view id the host put in the page. */
+  get viewId(): string {
+    const m = /data-view-id="([^"]+)"/.exec(this.webview.html);
+    if (!m) throw new Error("the page has no view id");
+    return m[1];
+  }
+
+  /** The webview script started: it says hello and gets its init. */
+  hello(): void {
+    this.send({ type: "hello", protocol: 2, viewId: this.viewId });
+  }
+
   /** A message from the webview UI. */
-  send(m: WebviewMessage): void {
+  send(m: ViewMsg): void {
     if (!this.receive) throw new Error("view is not bound");
     void this.receive(m);
   }
@@ -93,7 +111,7 @@ export class FakeChatView {
     this.disposal.fire();
   }
 
-  /* ---- what the UI does, in 0.1.x messages ---- */
+  /* ---- what the UI does ---- */
 
   /** Submit the composer; returns the requestId the ack will carry. */
   prompt(text: string): string {
@@ -109,15 +127,17 @@ export class FakeChatView {
     this.send({ type: "permissionResponse", entryId: card.key, optionId });
   }
 
-  sentOfType<T extends HostMessage["type"]>(type: T): Extract<HostMessage, { type: T }>[] {
-    return this.posted.filter((m): m is Extract<HostMessage, { type: T }> => m.type === type);
+  sentOfType<T extends HostMsg["type"]>(type: T): Extract<HostMsg, { type: T }>[] {
+    return this.posted.filter((m): m is Extract<HostMsg, { type: T }> => m.type === type);
   }
 }
 
-export interface LegacyHost {
+export interface ExtensionHost {
   agents: FakeAgents;
   /** Resolve a chat view, as VS Code does when the user opens it. */
   openView(viewId?: "shipwreck.chat" | "shipwreck.chatSecondary"): FakeChatView;
+  /** Editor tabs the extension opened, oldest first. */
+  panels: FakeChatView[];
   /** Run a registered command. */
   command(id: string, ...args: unknown[]): Promise<unknown>;
   commandIds(): string[];
@@ -134,12 +154,12 @@ export interface LegacyHost {
  * Activate the extension with custom agents named `agents`, each backed by
  * a scripted fake agent.
  */
-export async function startLegacyHost(o: {
+export async function startHost(o: {
   agents: string[];
   config?: Record<string, unknown>;
   globalState?: Memento;
   storageDir?: string;
-}): Promise<LegacyHost> {
+}): Promise<ExtensionHost> {
   resetFake();
   const agents = new FakeAgents();
   fakeAgents.current = agents;
@@ -182,8 +202,13 @@ export async function startLegacyHost(o: {
     providers.set(id, p);
     return new vscode.Disposable(() => providers.delete(id));
   });
-  patch(ws, "registerTextDocumentContentProvider", () => new vscode.Disposable(() => undefined));
-  patch(w, "createStatusBarItem", () => ({ show() {}, hide() {}, dispose() {} }));
+
+  const panels: FakeChatView[] = [];
+  patch(w, "createWebviewPanel", (viewType: string) => {
+    const p = new FakeChatView(viewType);
+    panels.push(p);
+    return p.view;
+  });
 
   const storageDir = o.storageDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "shipwreck-host-"));
   const globalState = o.globalState ?? memento();
@@ -203,6 +228,7 @@ export async function startLegacyHost(o: {
   return {
     agents,
     fetches,
+    panels,
     globalState,
     storageDir,
     openView(viewId = "shipwreck.chatSecondary") {
@@ -219,6 +245,7 @@ export async function startLegacyHost(o: {
     },
     commandIds: () => [...commands.keys()],
     async dispose(d?: { keepStorage?: boolean }) {
+      await deactivate();
       for (const s of context.subscriptions.splice(0)) s.dispose();
       for (const undo of restore.reverse()) undo();
       vi.unstubAllGlobals();

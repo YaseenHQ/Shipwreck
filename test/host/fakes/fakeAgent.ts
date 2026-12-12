@@ -203,6 +203,12 @@ export class FakeProcess extends EventEmitter {
   readonly pid = ++pids;
   exited = false;
 
+  constructor() {
+    super();
+    // Like a well-behaved agent, it exits when its stdin closes (EOF is ACP's shutdown signal).
+    this.stdin.on("finish", () => this.exit(0));
+  }
+
   kill(signal: string = "SIGTERM"): boolean {
     this.exit(null, signal);
     return true;
@@ -253,6 +259,8 @@ export class FakeAgents {
       return proc;
     }
     agent.attach(proc);
+    // A real child emits "spawn" once the process is running.
+    queueMicrotask(() => proc.emit("spawn"));
     return proc;
   };
 }

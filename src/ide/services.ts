@@ -10,6 +10,7 @@ import * as path from "node:path";
 import * as vscode from "vscode";
 import type { AgentCaps, ChangeTrackerPort, Clock, FixRequest, IdeServicesPort, McpServerSpec, NoteBatch } from "../protocol";
 import { EditorContextSource } from "../editorContext";
+import type { FileContext } from "../types";
 import { FixWithAgentActions, fixRequest } from "../editorIntegration";
 import { CodeNotes } from "./notes";
 import { McpDispatcher, IDE_SERVER_NAME, systemClock } from "./protocol";
@@ -118,6 +119,16 @@ export class IdeServices implements IdeServicesPort, vscode.Disposable {
       ),
     );
     return new vscode.Disposable(() => this.dispose());
+  }
+
+  /** Files whose diagnostics and git state the chat shows (attachment chips). */
+  watchFiles(uris: readonly string[]): void {
+    this.context.watch(uris);
+  }
+
+  /** Diagnostics and git state of one file, for an attachment chip. */
+  fileContext(uri: string): FileContext {
+    return this.context.fileContext(vscode.Uri.parse(uri));
   }
 
   /** Pending notes, for a badge or a "Send notes" button. */

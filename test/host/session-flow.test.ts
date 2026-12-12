@@ -10,7 +10,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fake } from "../vscode-fake";
 import { AgentError, fakeAgents, type FakeAgent } from "./fakes/fakeAgent";
-import { startLegacyHost, type FakeChatView, type LegacyHost } from "./fakes/legacyHost";
+import { startHost, type ExtensionHost, type FakeChatView } from "./fakes/extensionHost";
 
 vi.mock("child_process", async (importOriginal) => {
   const real = await importOriginal<typeof import("child_process")>();
@@ -18,7 +18,7 @@ vi.mock("child_process", async (importOriginal) => {
   return { ...real, spawn: (cmd: string, args: string[]) => fakeAgents.current.spawn(cmd, args) };
 });
 
-let host: LegacyHost | undefined;
+let host: ExtensionHost | undefined;
 afterEach(async () => {
   await host?.dispose();
   host = undefined;
@@ -35,9 +35,9 @@ const answered = (a: FakeAgent, match: (result: Record<string, unknown>) => bool
   a.wire.some((f) => f.dir === "out" && !!f.result && typeof f.result === "object" && match(f.result as Record<string, unknown>));
 
 async function chatWith(agents: string[], config?: Record<string, unknown>) {
-  host = await startLegacyHost({ agents, config });
+  host = await startHost({ agents, config });
   const view = host.openView();
-  view.send({ type: "ready" });
+  view.hello();
   return { host, view };
 }
 
@@ -61,9 +61,9 @@ async function completeTurn(view: FakeChatView, agent: string, text: string) {
   });
 }
 
-describe("session flow (0.1.2 characterization)", () => {
+describe("session flow", () => {
   it("activation registers the views and commands and starts no agent", async () => {
-    host = await startLegacyHost({ agents: ["A"] });
+    host = await startHost({ agents: ["A"] });
     expect(host.commandIds()).toEqual(
       expect.arrayContaining(["shipwreck.openChat", "shipwreck.newSession", "shipwreck.cancelTurn", "shipwreck.authenticate"]),
     );
@@ -114,21 +114,24 @@ describe("session flow (0.1.2 characterization)", () => {
     expect(view.screen.activeThreadId).toBe(view.screen.threads[0].id);
   });
 
-  it("a second prompt while a turn runs is rejected, not queued", async () => {
+  // Changed in 0.2.0: 0.1.2 rejected a prompt sent while a turn ran; now it waits in the queue and goes next.
+  it("a second prompt while a turn runs is queued and sent when the turn ends", async () => {
     const { view } = await chatWith(["A"]);
     await connected(view, "custom:A");
-    let finish!: () => void;
-    fakeAgents.current.get("A").on("session/prompt", () => new Promise((r) => (finish = () => r({ stopReason: "end_turn" }))));
+    const finishers: (() => void)[] = [];
+    fakeAgents.current.get("A").on("session/prompt", () => new Promise((r) => finishers.push(() => r({ stopReason: "end_turn" }))));
 
     const first = view.prompt("one");
     await until(() => expect(view.screen.session?.busy).toBe(true));
     const second = view.prompt("two");
-    await until(() => expect(view.screen.acks[second]?.ok).toBe(false));
+    await until(() => expect(view.screen.acks[second]).toEqual({ ok: true, queued: true }));
     expect(view.screen.acks[first]).toEqual({ ok: true });
-    expect(view.screen.transcript.filter((e) => e.kind === "user")).toHaveLength(1);
-    finish();
-    await until(() => expect(view.screen.session?.busy).toBe(false));
     expect(fakeAgents.current.get("A").received("session/prompt")).toHaveLength(1);
+    finishers[0]();
+    await until(() => expect(fakeAgents.current.get("A").received("session/prompt")).toHaveLength(2));
+    finishers[1]();
+    await until(() => expect(view.screen.session?.busy).toBe(false));
+    expect(view.screen.transcript.filter((e) => e.kind === "user").map((e) => e.kind === "user" && e.text)).toEqual(["one", "two"]);
   });
 
   it("cancel sends session/cancel and the turn ends when the agent answers cancelled", async () => {
@@ -344,7 +347,7 @@ describe("session flow (0.1.2 characterization)", () => {
   });
 
   it("an agent that requires sign-in shows auth_required, and signing in opens the session", async () => {
-    host = await startLegacyHost({ agents: ["A"] });
+    host = await startHost({ agents: ["A"] });
     const a = fakeAgents.current.get("A");
     let signedIn = false;
     a.on("session/new", (_p, agent) => {
@@ -356,7 +359,7 @@ describe("session flow (0.1.2 characterization)", () => {
       return {};
     });
     const view = host.openView();
-    view.send({ type: "ready" });
+    view.hello();
     view.send({ type: "selectAgent", agentId: "custom:A" });
     await until(() => expect(view.screen.connection.status).toBe("auth_required"));
     expect(view.screen.authMethods).toEqual([{ id: "sign-in", name: "Sign in" }]);
@@ -458,19 +461,19 @@ describe("session flow (0.1.2 characterization)", () => {
   });
 
   it("threads survive a restart of the extension", async () => {
-    const first = await startLegacyHost({ agents: ["A"] });
+    const first = await startHost({ agents: ["A"] });
     host = first;
     const view = first.openView();
-    view.send({ type: "ready" });
+    view.hello();
     await connected(view, "custom:A");
     await completeTurn(view, "A", "remember me");
     const { storageDir, globalState } = first;
     // Dispose flushes; a second activation over the same storage reads it back.
     host = undefined;
     await first.dispose({ keepStorage: true });
-    host = await startLegacyHost({ agents: ["A"], storageDir, globalState });
+    host = await startHost({ agents: ["A"], storageDir, globalState });
     const again = host.openView();
-    again.send({ type: "ready" });
+    again.hello();
     await until(() => expect(again.screen.threads.map((t) => t.title)).toEqual(["remember me"]));
     expect(host.agents.spawned).toEqual([]);
 
@@ -481,5 +484,43 @@ describe("session flow (0.1.2 characterization)", () => {
     expect(a.received("session/resume")).toEqual([expect.objectContaining({ sessionId: "A-s1" })]);
     expect(a.received("session/new")).toEqual([]);
     expect(again.screen.transcript.map((e) => e.kind)).toEqual(["user"]);
+  });
+
+  it("two chats in editor tabs run turns on their own sessions at the same time", async () => {
+    host = await startHost({ agents: ["A"] });
+    const a = fakeAgents.current.get("A");
+    const finishers: (() => void)[] = [];
+    a.on("session/prompt", () => new Promise((r) => finishers.push(() => r({ stopReason: "end_turn" }))));
+    await host.command("shipwreck.newChatTab");
+    await host.command("shipwreck.newChatTab");
+    const [one, two] = host.panels;
+    for (const p of [one, two]) {
+      p.hello();
+      await connected(p, "custom:A");
+    }
+    one.prompt("first tab");
+    two.prompt("second tab");
+    await until(() => expect(a.received("session/prompt")).toHaveLength(2));
+    expect(new Set(a.received("session/prompt").map((p) => p.sessionId)).size).toBe(2);
+    expect(one.screen.session?.busy && two.screen.session?.busy).toBe(true);
+    for (const f of finishers) f();
+    await until(() => expect(one.screen.session?.busy || two.screen.session?.busy).toBe(false));
+    expect(lastText(one, "user")).toBe("first tab");
+    expect(lastText(two, "user")).toBe("second tab");
+    expect(a.spawns).toBe(1);
+  });
+
+  it("closing the window stops every agent, even one in the middle of a turn", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    a.on("session/prompt", () => new Promise(() => undefined));
+    view.prompt("never ends");
+    await until(() => expect(view.screen.session?.busy).toBe(true));
+    const started = Date.now();
+    await host!.dispose();
+    host = undefined;
+    expect(a.running).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1000);
   });
 });

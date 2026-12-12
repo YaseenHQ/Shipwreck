@@ -40,6 +40,8 @@ export interface HubSource {
   state(threadId: string | undefined): HostState;
   /** The newest entries of a thread, including every op already handed to `ops()`. */
   tail(threadId: string): { entries: Entry[]; hasMore: boolean };
+  /** A view now shows `threadId` (after its init or reset): send what lives outside the transcript. */
+  joined?(viewId: string, threadId: string): void;
 }
 
 export interface ViewContext {
@@ -161,6 +163,23 @@ export class ViewHub implements Disposable {
     const state = this.source.state(threadId);
     for (const slice of THREAD_SLICES) this.send(v, this.statePatch(v, slice, state[slice]));
     this.send(v, this.reset(threadId));
+    this.source.joined?.(v.viewId, threadId);
+  }
+
+  /** One message to every joined view on `threadId`, after what is queued. */
+  sendToThread(threadId: string, msg: HostMsg): void {
+    let flushed = false;
+    for (const v of this.views.values()) {
+      if (!v.joined || v.threadId !== threadId) continue;
+      if (!flushed) this.flush();
+      flushed = true;
+      this.send(v, msg);
+    }
+  }
+
+  /** Kind of a registered view. */
+  kindOf(viewId: string): ViewKind | undefined {
+    return this.views.get(viewId)?.kind;
   }
 
   /* ---------- outbound ---------- */
@@ -276,6 +295,7 @@ export class ViewHub implements Disposable {
       state: this.source.state(threadId),
       ...(tx ? { tx } : {}),
     });
+    if (threadId) this.source.joined?.(v.viewId, threadId);
   }
 
   private reset(threadId: string): HostMsg {
