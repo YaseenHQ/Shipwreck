@@ -28,6 +28,7 @@ const option = (name) => {
 };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "shipwreck-bench-"));
+const storage = require("./bench-storage");
 const round = (n) => Math.round(n * 100) / 100;
 const median = (xs) => {
   const s = [...xs].sort((a, b) => a - b);
@@ -319,8 +320,17 @@ function stage(name, fn) {
     markdownStreaming: stage("markdown", benchMarkdown),
     storeApply1000Chunks: stage("store", benchStore),
     threads: await stage("threads", benchThreads),
+    threadsJournal: await stage("journal", () => storage.benchThreadsJournal({ bundle, tmp, round, median, now })),
     snapshotPerTurn: flag("--repo") || option("--repo-files") || option("--repo-dir")
       ? await stage("snapshots", () => benchSnapshots(Number(option("--repo-files") ?? 50000), option("--repo-dir")))
+      : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
+    changeTracking: flag("--repo") || option("--repo-files") || option("--repo-dir")
+      ? await stage("tracker", () => {
+          const files = Number(option("--repo-files") ?? 50000);
+          const repo = option("--repo-dir") ? path.resolve(option("--repo-dir")) : path.join(os.tmpdir(), `shipwreck-bench-repo-${files}`);
+          if (!option("--repo-dir")) makeRepo(repo, files);
+          return storage.benchChangeTracking({ bundle, tmp, round, median, now }, repo);
+        })
       : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
     bundles: await stage("bundles", benchBundles),
   };
