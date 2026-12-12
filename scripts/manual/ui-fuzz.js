@@ -49,18 +49,20 @@ const PIECES = [
 
 /*
  * Runs in the page: live markup under `.messages` that could run or load. While streaming, the
- * streaming (last) row is checked for any raw tag at all, since its tail is escape-only; final
- * blocks are sanitized and may keep harmless tags.
+ * streaming message's last block (its escape-only tail) is also checked for any raw tag at all;
+ * the blocks before it are sanitized and may keep harmless tags such as <kbd>.
  */
 function findLive(streaming) {
-  const rows = document.querySelectorAll(".messages .row-wrap");
-  const root = streaming ? rows[rows.length - 1] : document.querySelector(".messages");
-  if (!root) return [];
-  return [...root.querySelectorAll("*")]
+  const messages = document.querySelector(".messages");
+  const rows = messages.querySelectorAll(".row-wrap");
+  const blocks = streaming && rows.length ? rows[rows.length - 1].querySelectorAll(".md .mdb") : [];
+  const tail = blocks[blocks.length - 1];
+  const raw = new Set(tail ? tail.querySelectorAll("kbd, a[href='#raw']") : []);
+  return [...messages.querySelectorAll("*")]
     .filter(
       (el) =>
         el.tagName === "SCRIPT" ||
-        (streaming && (el.tagName === "KBD" || el.getAttribute("href") === "#raw")) ||
+        raw.has(el) ||
         (el.tagName === "IMG" && !/^data:/i.test(el.getAttribute("src") ?? "")) ||
         [...el.attributes].some((a) => /^on/i.test(a.name)) ||
         /^\s*javascript:/i.test(el.getAttribute("href") ?? ""),
