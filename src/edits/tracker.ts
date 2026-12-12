@@ -82,6 +82,8 @@ interface Turn {
 
 /** v1 writes through an open buffer also fire editor change events; they are the agent's for this long. */
 const AGENT_WRITE_WINDOW_MS = 3_000;
+/** After lost events (a branch switch, a build) the rescan waits this long for the burst to settle. */
+const OVERFLOW_SETTLE_MS = 2_000;
 
 export class EditTracker implements ChangeTrackerPort {
   private readonly git: GitRunner;
@@ -90,7 +92,11 @@ export class EditTracker implements ChangeTrackerPort {
   private readonly threads = new Map<string, string>();
   private readonly records: RecordStore;
   private readonly outside: LooseObjects;
-  private readonly subs: { dispose(): void }[] = [];
+  /** Watcher subscription per store. */
+  private readonly watched = new Map<RootStore, { dispose(): void }>();
+  /** Stores being created, by root, so concurrent callers share one. */
+  private readonly creating = new Map<string, Promise<RootStore | undefined>>();
+  private readonly refreshTimers = new Map<RootStore, NodeJS.Timeout>();
   private readonly agentWrites = new Map<string, number>();
   private readonly io: FileIo;
   private maintenanceTimer?: NodeJS.Timeout;
@@ -118,43 +124,84 @@ export class EditTracker implements ChangeTrackerPort {
     await this.storesFor(roots);
   }
 
-  /** Forces a rescan at the next turn boundary, after a long time unfocused or lost events. */
+  /**
+   * Forces a rescan, after a long time unfocused or lost events. It starts in
+   * the background at once, so the next send usually finds it done.
+   */
   markStale(root?: string): void {
-    for (const s of this.stores) if (!root || isInside(s.root, root) || isInside(root, s.root)) s.dirty.overflow();
+    for (const s of this.stores) {
+      if (root && !isInside(s.root, root) && !isInside(root, s.root)) continue;
+      s.dirty.overflow();
+      this.refreshSoon(s, 0);
+    }
+  }
+
+  /** Moves an open store's baseline past pending changes off the send path; copy on write keeps running turns right. */
+  private refreshSoon(s: RootStore, delayMs: number): void {
+    if (!s.isOpen || this.refreshTimers.has(s)) return;
+    const timer = setTimeout(() => {
+      this.refreshTimers.delete(s);
+      if (this.stores.includes(s)) void s.refresh(this.cow(s)).catch(() => undefined);
+    }, delayMs);
+    timer.unref?.();
+    this.refreshTimers.set(s, timer);
   }
 
   private async storesFor(roots: string[]): Promise<RootStore[]> {
     const wanted = [...new Set(roots.filter((r) => r && path.isAbsolute(r)).map((r) => path.resolve(r)))]
       .sort((a, b) => a.length - b.length)
       .filter((r, i, all) => !all.slice(0, i).some((outer) => isInside(outer, r)));
-    const out: RootStore[] = [];
-    for (const r of wanted) {
-      const existing = this.stores.find((s) => isInside(s.root, r));
-      if (existing) {
-        if (!out.includes(existing)) out.push(existing);
-        continue;
-      }
-      if (!(await fsp.stat(r).then((s) => s.isDirectory(), () => false))) continue;
-      const s = new RootStore(r, path.join(this.o.baseDir, "stores"), this.git);
+    const found = await Promise.all(wanted.map((r) => this.storeForRoot(r)));
+    return [...new Set(found.filter((s): s is RootStore => !!s && this.stores.includes(s)))];
+  }
+
+  /**
+   * The open store covering `root`. Concurrent callers (prepare, begins of
+   * several sessions) share one store: the pending one is registered before
+   * the first await.
+   */
+  private storeForRoot(root: string): Promise<RootStore | undefined> {
+    const existing = this.stores.find((s) => isInside(s.root, root));
+    if (existing) return this.openStore(existing);
+    for (const [r, p] of this.creating) if (isInside(r, root)) return p;
+    const p = (async () => {
+      if (!(await fsp.stat(root).then((st) => st.isDirectory(), () => false))) return undefined;
+      const s = new RootStore(root, path.join(this.o.baseDir, "stores"), this.git);
       this.stores.push(s);
-      this.subs.push(
+      return this.openStore(s);
+    })().finally(() => this.creating.delete(root));
+    this.creating.set(root, p);
+    return p;
+  }
+
+  private async openStore(s: RootStore): Promise<RootStore | undefined> {
+    if (!this.watched.has(s)) {
+      this.watched.set(
+        s,
         (this.o.watch ?? noWatch).watch(
-          r,
+          s.root,
           (p) => s.dirty.add(p),
-          () => s.dirty.overflow(),
+          () => {
+            s.dirty.overflow();
+            this.refreshSoon(s, OVERFLOW_SETTLE_MS);
+          },
         ),
       );
-      out.push(s);
     }
-    await Promise.all(
-      out.map((s) =>
-        s.open().catch((e) => {
-          console.warn("[shipwreck] change tracking unavailable for", s.root, e instanceof Error ? e.message : e);
-          this.stores.splice(this.stores.indexOf(s), 1);
-        }),
-      ),
-    );
-    return out.filter((s) => this.stores.includes(s));
+    try {
+      await s.open();
+      return s;
+    } catch (e) {
+      const i = this.stores.indexOf(s);
+      if (i >= 0) {
+        console.warn("[shipwreck] change tracking unavailable for", s.root, e instanceof Error ? e.message : e);
+        this.stores.splice(i, 1);
+        this.watched.get(s)?.dispose();
+        this.watched.delete(s);
+        s.dispose();
+      }
+      return undefined;
+    }
   }
 
   private storeFor(abs: string, among: RootStore[] = this.stores): RootStore | undefined {
@@ -569,7 +616,10 @@ export class EditTracker implements ChangeTrackerPort {
 
   dispose(): void {
     if (this.maintenanceTimer) clearTimeout(this.maintenanceTimer);
-    for (const s of this.subs.splice(0)) s.dispose();
+    for (const t of this.refreshTimers.values()) clearTimeout(t);
+    this.refreshTimers.clear();
+    for (const w of this.watched.values()) w.dispose();
+    this.watched.clear();
     for (const s of this.stores) s.dispose();
   }
 }

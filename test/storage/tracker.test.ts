@@ -48,6 +48,37 @@ describe("change tracking", () => {
     expect(read(repo, "c.txt")).toBe("c2 by the user\n");
   });
 
+  it("shares one folder store between sessions that start at the same moment", async () => {
+    const repo = makeRepo({ "a.txt": "a1\n", "b.txt": "b1\n" });
+    const watch = new ManualWatchSource();
+    let watchers = 0;
+    const t = new EditTracker({
+      baseDir: tempDir("store"),
+      git: findGit,
+      maintenanceDelayMs: 0,
+      watch: {
+        watch: (root, onChange, onOverflow) => {
+          watchers++;
+          const sub = watch.watch(root, onChange, onOverflow);
+          return { dispose: () => (watchers--, sub.dispose()) };
+        },
+      },
+    });
+    open.push(t);
+    const [, f1, f2] = await Promise.all([t.prepare([repo]), t.begin("s1", [repo]), t.begin("s2", [repo])]);
+    expect(watchers).toBe(1);
+    const a = write(repo, "a.txt", "a2\n");
+    t.touch("s1", [a]);
+    const b = write(repo, "b.txt", "b2\n");
+    t.touch("s2", [b]);
+    watch.fire(a, b);
+
+    const view = (files: { path: string; attribution: string }[]) =>
+      Object.fromEntries(files.map((f) => [path.basename(f.path), f.attribution]));
+    expect(view(await t.finish("s1", f1.turnId))).toEqual({ "a.txt": "session", "b.txt": "other" });
+    expect(view(await t.finish("s2", f2.turnId))).toEqual({ "a.txt": "other", "b.txt": "session" });
+  });
+
   it("asks before discarding editor edits made during the turn, and keeps later edits with a three-way undo", async () => {
     const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`);
     const repo = makeRepo({ "doc.txt": lines.join("\n") + "\n", "notes.txt": "n1\n" });
