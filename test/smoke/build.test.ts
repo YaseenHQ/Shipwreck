@@ -11,6 +11,7 @@ const { configs } = require(join(root, "esbuild.js")) as {
 };
 
 let tmp = "";
+let vsce: typeof import("@vscode/vsce");
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => {
@@ -30,8 +31,11 @@ beforeAll(async () => {
     mkdirSync(join(tmp, decoy, ".."), { recursive: true });
     writeFileSync(join(tmp, decoy), "{}");
   }
-  await Promise.all(
-    Object.values(configs({ production: true })).map((c) =>
+  // vsce is slow to load on a cold disk; load it while the bundles build.
+  const loading = import("@vscode/vsce").then((m) => (vsce = m));
+  await Promise.all([
+    loading,
+    ...Object.values(configs({ production: true })).map((c) =>
       build({
         ...c,
         absWorkingDir: root,
@@ -40,7 +44,7 @@ beforeAll(async () => {
         ...(c.outdir ? { outdir: join(tmp, "dist") } : {}),
       }),
     ),
-  );
+  ]);
 }, 60_000);
 
 afterAll(() => {
@@ -57,8 +61,7 @@ describe("build smoke", () => {
   });
 
   it("packages exactly the allow-listed files", async () => {
-    const { listFiles, PackageManager } = await import("@vscode/vsce");
-    const files = (await listFiles({ cwd: tmp, packageManager: PackageManager.None })).map((f) => f.replace(/\\/g, "/")).sort();
+    const files = (await vsce.listFiles({ cwd: tmp, packageManager: vsce.PackageManager.None })).map((f) => f.replace(/\\/g, "/")).sort();
     const shipped = walk(tmp)
       .map((p) => relative(tmp, p).replace(/\\/g, "/"))
       .filter(
