@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
-import { getPref, post, setPref, useStore } from "../store";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { post, setPref, useStore } from "../store";
 import {
   favKey, FAVORITES_PREF, searchModels,
   type Favorite, type PickerAgent, type PickerModel,
@@ -85,7 +85,7 @@ export function ModelPicker({
 }): React.JSX.Element {
   const { list, activeAgentId } = usePickerAgents();
   const { prefs, session } = useStore("prefs", "session");
-  const favorites = useMemo(() => getPref<Favorite[]>(FAVORITES_PREF, []), [prefs]);
+  const favorites = useMemo(() => (prefs[FAVORITES_PREF] as Favorite[] | undefined) ?? [], [prefs]);
   const activeAgent = list.find((pa) => pa.agent.id === activeAgentId);
   const homeAgentId = activeAgent?.agent.id ?? list[0]?.agent.id;
   const [view, setView] = useState<PickerView>(() => ({
@@ -130,9 +130,11 @@ export function ModelPicker({
     onClose();
   };
   const shortcutRows = useRef(rows);
-  shortcutRows.current = view.kind === "models" ? rows : [];
   const pickRef = useRef(pick);
-  pickRef.current = pick;
+  useLayoutEffect(() => {
+    shortcutRows.current = view.kind === "models" ? rows : [];
+    pickRef.current = pick;
+  });
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
       const mod = IS_MAC ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;

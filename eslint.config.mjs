@@ -1,26 +1,10 @@
 // ESLint flat config. `npm run lint` = tsc --noEmit && eslint .
 //
-// Rules are errors in the new 0.2.0 directories and warnings in legacy
-// files; the integration package turns them into errors everywhere once the
-// legacy code is gone.
+// Every rule is an error everywhere.
 import js from "@eslint/js";
 import reactHooks from "eslint-plugin-react-hooks";
 import globals from "globals";
 import tseslint from "typescript-eslint";
-
-/** Directories that start clean and must stay clean. */
-const NEW_CODE = [
-  "src/protocol/**",
-  "src/engine/**",
-  "src/host/**",
-  "src/edits/**",
-  "src/agents/**",
-  "src/acp/v1/**",
-  "src/acp/terminals/**",
-  "src/ide/server/**",
-  "src/ide/tools/**",
-  "test/**",
-];
 
 const TS = ["**/*.ts", "**/*.tsx", "**/*.mts"];
 
@@ -34,16 +18,16 @@ const typeChecked = {
 const tsRules = Object.assign({}, ...tseslint.configs.recommended.map((c) => c.rules ?? {}), typeChecked, {
   "@typescript-eslint/no-unused-vars": ["error", { argsIgnorePattern: "^_", varsIgnorePattern: "^_", caughtErrors: "none" }],
 });
-const hookRules = reactHooks.configs.flat["recommended-latest"].rules;
-
-const asWarnings = (rules) =>
+/** The plugin ships some rules as warnings; here every enabled rule is an error. */
+const asErrors = (rules) =>
   Object.fromEntries(
     Object.entries(rules).map(([name, v]) => {
       const level = Array.isArray(v) ? v[0] : v;
       if (level === "off" || level === 0) return [name, v];
-      return [name, Array.isArray(v) ? ["warn", ...v.slice(1)] : "warn"];
+      return [name, Array.isArray(v) ? ["error", ...v.slice(1)] : "error"];
     }),
   );
+const hookRules = asErrors(reactHooks.configs.flat["recommended-latest"].rules);
 
 /** Shared code that the webview and the engine also load must not reach VS Code or the ACP SDK. */
 const bannedImports = (what) => ({
@@ -65,19 +49,18 @@ export default [
       "dist/**",
       "out/**",
       "node_modules/**",
-      "preview/**",
       "media/**",
       "bench/**",
       ".audit/**",
       ".claude/**",
       ".ref/**",
       "coverage/**",
-      // Legacy plain-Node checks and dev tools; retired by porting to test/.
+      // Plain-Node bench and build helpers.
       "scripts/**",
     ],
   },
   {
-    files: ["esbuild.js", "scripts/bench.js", "scripts/legacy-tests.js", "scripts/check-size.js"],
+    files: ["esbuild.js"],
     ...js.configs.recommended,
     languageOptions: { sourceType: "commonjs", globals: globals.node },
   },
@@ -88,16 +71,12 @@ export default [
       parserOptions: { projectService: true, tsconfigRootDir: import.meta.dirname },
     },
     plugins: { "@typescript-eslint": tseslint.plugin },
-    rules: asWarnings(tsRules),
+    rules: tsRules,
   },
   {
     files: ["webview/**/*.tsx", "webview/**/*.ts"],
     plugins: { "react-hooks": reactHooks },
-    rules: asWarnings(hookRules),
-  },
-  {
-    files: NEW_CODE.flatMap((d) => TS.map((ext) => d.replace("/**", `/${ext}`))),
-    rules: tsRules,
+    rules: hookRules,
   },
   { files: ["src/protocol/**"], rules: bannedImports("src/protocol") },
   { files: ["src/engine/**"], rules: bannedImports("src/engine") },

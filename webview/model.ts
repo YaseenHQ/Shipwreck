@@ -1,32 +1,11 @@
 /*
- * What the webview renders: the 0.2.0 transcript entries, plus the one
- * translation from the 0.1.x host messages into them. Everything legacy
- * enters the store through `legacyEntry` and the slice converters here, so
- * Phase C deletes this half of the file and nothing else.
+ * What the webview renders: the transcript entries, and the session and
+ * auth slices in the shapes the composer and model picker read.
  */
-import type {
-  BlobRef,
-  ChangedFile,
-  ConfigOption,
-  DiffChange,
-  ElicitationSchema,
-  Entry,
-  EntryKey,
-  Part,
-  PermissionSubject,
-  ToolContentView,
-  ToolStatus,
-} from "../src/protocol/domain";
+import type { ConfigOption, Entry, EntryKey } from "../src/protocol/domain";
 import type { AuthMethod } from "../src/protocol/agent";
 import type { SessionSlice } from "../src/protocol/view";
-import type {
-  AuthMethodInfo,
-  ChatEntry,
-  ConfigOptionInfo,
-  Part as LegacyPart,
-  SessionMeta,
-  ToolCallContentState,
-} from "../src/types";
+import type { AuthMethodInfo, ConfigOptionInfo, SessionMeta } from "../src/types";
 
 /** A transcript row as the webview keeps it. */
 export type ViewEntry = Entry & { streaming?: boolean };

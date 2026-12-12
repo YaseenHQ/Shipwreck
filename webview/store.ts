@@ -18,7 +18,6 @@ import type {
   AgentModels,
   Attachment,
   AuthMethodInfo,
-  ChatEntry,
   ConnectionStatus,
   EditorContext,
   MentionResult,

@@ -4,6 +4,7 @@ import {
   attachUris,
   isBusy,
   mentionSearch,
+  newRequestId,
   onResult,
   onUiAction,
   post,
@@ -12,13 +13,17 @@ import {
   useBoundThread,
   useStore,
 } from "../store";
-import type { Attachment, ConfigOptionInfo, ModeInfo, UsageInfo } from "../../src/types";
+import type { Attachment, ConfigOptionInfo, ModeInfo, SessionMeta, UsageInfo } from "../../src/types";
 import { attachmentError, attachmentFromBytes, attachmentSizeError, imageMimeType } from "../../src/engine/prompt";
 import { getComposerConfig, type PlanToggle } from "../configOptions";
 import { ActivityStrip } from "./Activity";
 import { FileContextBadges } from "./FileContextBadges";
 import { AgentLogo } from "./AgentLogo";
 import { ModelPickerTrigger } from "./ModelPickerTrigger";
+
+/* Stable empties, so memoized values that depend on them stay put. */
+const NO_COMMANDS: NonNullable<SessionMeta["availableCommands"]> = [];
+const NO_OPTIONS: ConfigOptionInfo[] = [];
 
 const ModelPicker = lazy(() => import("./ModelPicker.js").then((m) => ({ default: m.ModelPicker })));
 import { Popover, PopHead, PopItem, Tooltip } from "./Popover";
@@ -266,16 +271,16 @@ export const Composer = memo(function Composer({
   const busy = isBusy({ sessionState, unresponsive });
   // A 0.2.0 host queues prompts sent while the agent works.
   const canQueue = hostProtocol === 2 && busy;
-  const commands = session?.availableCommands ?? [];
+  const commands = session?.availableCommands ?? NO_COMMANDS;
   const active = agents.find((a) => a.id === activeAgentId);
   const pendingAgent = pendingAgentId
     ? agents.find((a) => a.id === pendingAgentId)
     : undefined;
 
-  const configOptions = session?.configOptions ?? [];
+  const configOptions = session?.configOptions ?? NO_OPTIONS;
   const modes = session?.modes;
   const multiMode = (modes?.availableModes.length ?? 0) > 1;
-  const cfg = getComposerConfig(configOptions, multiMode);
+  const cfg = useMemo(() => getComposerConfig(configOptions, multiMode), [configOptions, multiMode]);
   const useLegacyModes = cfg.useLegacyModes && multiMode;
   const mode = modeControl(cfg, modes, useLegacyModes);
   const plan = cfg.planToggle;
@@ -329,10 +334,12 @@ export const Composer = memo(function Composer({
     return flat.length ? { query: q, groups, flat } : null;
   }, [text, commands, configOptions, useLegacyModes, onBrowse, onHistory]);
 
-  useEffect(() => setSlashIndex(0), [slash?.query]);
-  useEffect(() => {
-    setSlashIndex((i) => Math.min(i, Math.max(0, (slash?.flat.length ?? 1) - 1)));
-  }, [slash?.flat.length]);
+  // A new query starts at the top; a shorter list keeps the index in range.
+  const [slashSeen, setSlashSeen] = useState({ query: slash?.query, length: slash?.flat.length });
+  if (slashSeen.query !== slash?.query || slashSeen.length !== slash?.flat.length) {
+    setSlashSeen({ query: slash?.query, length: slash?.flat.length });
+    setSlashIndex((i) => (slashSeen.query !== slash?.query ? 0 : Math.min(i, Math.max(0, (slash?.flat.length ?? 1) - 1))));
+  }
 
   /* ---------- @-mentions + active-editor chip ---------- */
 
@@ -343,12 +350,17 @@ export const Composer = memo(function Composer({
     return () => post({ type: "watchFiles", uris: [] });
   }, [watchedFiles]);
 
+  const mentionQuery = mention?.query;
   useEffect(() => {
-    if (!mention) return;
-    const t = setTimeout(() => mentionSearch(mention.query), 120);
+    if (mentionQuery === undefined) return;
+    const t = setTimeout(() => mentionSearch(mentionQuery), 120);
     return () => clearTimeout(t);
-  }, [mention?.query, !!mention]);
-  useEffect(() => setMentionIndex(0), [mentionResults]);
+  }, [mentionQuery]);
+  const [mentionsSeen, setMentionsSeen] = useState(mentionResults);
+  if (mentionsSeen !== mentionResults) {
+    setMentionsSeen(mentionResults);
+    setMentionIndex(0);
+  }
 
   const detectMention = (value: string, caret: number) => {
     const before = value.slice(0, caret);
@@ -480,7 +492,7 @@ export const Composer = memo(function Composer({
       return;
     }
     if (pendingSend.current) return;
-    const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const requestId = newRequestId();
     const record: {
       requestId: string;
       text: string;
@@ -620,10 +632,7 @@ export const Composer = memo(function Composer({
     (!!text.trim() || !!attachments.length || (editorChipVisible && editorContextEnabled));
 
   // Close a popover whose options were removed by a full-set update.
-  useEffect(() => {
-    if (menu === "mode" && !mode && !plan) setMenu(null);
-    if (menu === "traits" && !cfg.traits.length) setMenu(null);
-  }, [menu, !!mode, !!plan, cfg.traits.length]);
+  if ((menu === "mode" && !mode && !plan) || (menu === "traits" && !cfg.traits.length)) setMenu(null);
 
   let slashItemIndex = -1;
   const modelTrigger = (

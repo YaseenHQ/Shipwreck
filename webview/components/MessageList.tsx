@@ -81,10 +81,14 @@ export const MessageList = memo(function MessageList({
   }, [keys]);
 
   // New thread: forget measurements and start at the bottom.
+  const [shownThread, setShownThread] = useState(threadId);
+  if (shownThread !== threadId) {
+    setShownThread(threadId);
+    setShowJump(false);
+  }
   useLayoutEffect(() => {
     heights.current = new Map();
     stick.current = true;
-    setShowJump(false);
   }, [threadId]);
 
   // Older entries were prepended: keep the rows on screen where they were.
@@ -103,6 +107,8 @@ export const MessageList = memo(function MessageList({
    * Measure mounted rows; follow the bottom when stuck. One callback per frame at most.
    * Made on first render, so it exists before the first rows' layout effects observe them.
    */
+  // The refs are read in the observer's callback, never during render.
+  // eslint-disable-next-line react-hooks/refs
   const [observer] = useState(() => {
     if (typeof ResizeObserver !== "function") return null;
     return new ResizeObserver((records) => {

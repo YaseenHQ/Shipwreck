@@ -52,9 +52,11 @@ export function Popover({
   // Latest onClose via ref: callers pass inline closures, and depending on
   // them would re-run this effect (and its autofocus) on every render.
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const anchorRef = useRef(anchor);
-  anchorRef.current = anchor;
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose;
+    anchorRef.current = anchor;
+  });
 
   useEffect(() => {
     const items = () =>
@@ -101,7 +103,9 @@ export function Popover({
   }, [autoFocusFirst]);
 
   const returnFocusRef = useRef(returnFocus);
-  returnFocusRef.current = returnFocus;
+  useLayoutEffect(() => {
+    returnFocusRef.current = returnFocus;
+  });
   useEffect(() => () => returnFocusRef.current?.current?.focus(), []);
 
   return (

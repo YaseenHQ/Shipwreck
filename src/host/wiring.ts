@@ -110,7 +110,10 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
     watchdog: path.join(__dirname, "agentWatchdog.cjs"),
   });
 
+  // Both are assigned below; the pool's callbacks only run after that.
+  // eslint-disable-next-line prefer-const
   let controller!: HostController;
+  // eslint-disable-next-line prefer-const
   let wb!: Workbench;
   const isVisible = (agentId: string) => controller.hub.list().some((v) => v.visible && v.threadId && wb.agentOf(v.threadId) === agentId);
   const pool = new AgentPool({
@@ -166,8 +169,7 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   };
 
   /* ---- views ---- */
-  let iconBase: ((p: string) => string) | undefined;
-  const iconUri = (p: string) => iconBase?.(p) ?? vscode.Uri.file(p).toString();
+  const iconUri = (p: string) => vscode.Uri.file(p).with({ scheme: "vscode-resource" }).toString();
   const editor = new EditorBridge(
     ide,
     (slice) => controller.state.set("editor", slice),
@@ -383,7 +385,6 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   /* ---- registration ---- */
   const todoLens = new TodoCodeLens(() => (wb.agentId ? agentName(wb.agentId) : "Agent"));
   const provider = new ChatViewProvider(panelDeps);
-  iconBase = (p) => vscode.Uri.file(p).with({ scheme: "vscode-resource" }).toString();
   subs.push(
     vscode.window.registerWebviewViewProvider("shipwreck.chat", provider, { webviewOptions: { retainContextWhenHidden: true } }),
     vscode.window.registerWebviewViewProvider("shipwreck.chatSecondary", provider, { webviewOptions: { retainContextWhenHidden: true } }),

@@ -193,7 +193,6 @@ export async function startHost(o: {
     });
   };
   const w = vscode.window as unknown as Record<string, unknown>;
-  const ws = vscode.workspace as unknown as Record<string, unknown>;
   patch(vscode.commands, "registerCommand", (id: string, cb: Callback) => {
     commands.set(id, cb);
     return new vscode.Disposable(() => commands.delete(id));
