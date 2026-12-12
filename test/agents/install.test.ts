@@ -187,6 +187,14 @@ describe("download", () => {
     await expect(download({ url: "https://dl.test/a", dir, name: "a", get, idleMs: 50 })).rejects.toThrow(/stalled/);
     expect(readdirSync(dir)).toEqual([]);
   });
+
+  it("gives up on a server that never sends headers, on the first hop or after a redirect", async () => {
+    const silent: HttpGet = () => new Promise(() => undefined);
+    await expect(download({ url: "https://dl.test/a", dir, name: "a", get: silent, idleMs: 50 })).rejects.toThrow(/stalled/);
+    const redirectToSilent: HttpGet = (url) =>
+      url.pathname === "/a" ? Promise.resolve({ status: 302, location: "/b", body: Readable.from([]) }) : silent(url, new AbortController().signal);
+    await expect(download({ url: "https://dl.test/a", dir, name: "a", get: redirectToSilent, idleMs: 50 })).rejects.toThrow(/stalled/);
+  });
 });
 
 describe("archive handling", () => {

@@ -74,67 +74,85 @@ export async function download(o: DownloadOptions): Promise<Downloaded> {
   const idle = new AbortController();
   const signal = anySignal([o.signal, idle.signal]);
 
-  let url = new URL(o.url);
-  let res: HttpResponse | undefined;
-  for (let hop = 0; ; hop++) {
-    if (url.protocol !== "https:") throw new Error(`Refusing to download over a non-HTTPS URL: ${url.toString()}`);
-    if (signal.aborted) throw abortError(signal);
-    res = await get(url, signal);
-    if (res.status >= 300 && res.status < 400 && res.location) {
-      res.body.resume();
-      if (hop >= MAX_REDIRECTS) throw new Error("Too many redirects");
-      url = new URL(res.location, url);
-      continue;
-    }
-    break;
-  }
-  if (res.status !== 200) {
-    res.body.resume();
-    throw new Error(`HTTP ${res.status} downloading ${url.toString()}`);
-  }
-  if (res.contentLength !== undefined && res.contentLength > maxBytes) {
-    res.body.destroy();
-    throw new Error(`The download is larger than ${maxBytes} bytes.`);
-  }
-
-  await fsp.mkdir(o.dir, { recursive: true });
-  const file = path.join(o.dir, `${o.name}-${randomBytes(4).toString("hex")}.part`);
-  o.onFile?.(file);
-  const hash = createHash("sha256");
-  let bytes = 0;
+  // One timer covers connecting, the headers of every hop, and the body.
   let timer: NodeJS.Timeout | undefined;
   const arm = () => {
     clearTimeout(timer);
     timer = setTimeout(() => idle.abort(new Error(`The download stalled: no data for ${Math.round(idleMs / 1000)} s.`)), idleMs);
   };
-  const total = res.contentLength;
   try {
-    arm();
-    await pipeline(
-      res.body,
-      async function* (source: AsyncIterable<Buffer>) {
-        for await (const chunk of source) {
-          arm();
-          bytes += chunk.length;
-          if (bytes > maxBytes) throw new Error(`The download is larger than ${maxBytes} bytes.`);
-          hash.update(chunk);
-          o.onProgress?.(bytes, total);
-          yield chunk;
-        }
-      },
-      fs.createWriteStream(file),
-      { signal },
-    );
-    const sha256 = hash.digest("hex");
-    if (o.sha256 && sha256 !== o.sha256.toLowerCase()) {
-      throw new Error(`Checksum mismatch: the registry lists ${o.sha256}, the download is ${sha256}.`);
-    }
-    return { file, bytes, sha256, verified: !!o.sha256 };
-  } catch (e) {
-    await fsp.rm(file, { force: true }).catch(() => undefined);
-    if (signal.aborted) throw abortError(signal);
-    throw e;
+    return await run();
   } finally {
     clearTimeout(timer);
   }
+
+  async function run(): Promise<Downloaded> {
+    let url = new URL(o.url);
+    let res: HttpResponse | undefined;
+    for (let hop = 0; ; hop++) {
+      if (url.protocol !== "https:") throw new Error(`Refusing to download over a non-HTTPS URL: ${url.toString()}`);
+      if (signal.aborted) throw abortError(signal);
+      arm();
+      res = await untilAborted(get(url, signal), signal);
+      if (res.status >= 300 && res.status < 400 && res.location) {
+        res.body.resume();
+        if (hop >= MAX_REDIRECTS) throw new Error("Too many redirects");
+        url = new URL(res.location, url);
+        continue;
+      }
+      break;
+    }
+    if (res.status !== 200) {
+      res.body.resume();
+      throw new Error(`HTTP ${res.status} downloading ${url.toString()}`);
+    }
+    if (res.contentLength !== undefined && res.contentLength > maxBytes) {
+      res.body.destroy();
+      throw new Error(`The download is larger than ${maxBytes} bytes.`);
+    }
+
+    await fsp.mkdir(o.dir, { recursive: true });
+    const file = path.join(o.dir, `${o.name}-${randomBytes(4).toString("hex")}.part`);
+    o.onFile?.(file);
+    const hash = createHash("sha256");
+    let bytes = 0;
+    const total = res.contentLength;
+    try {
+      arm();
+      await pipeline(
+        res.body,
+        async function* (source: AsyncIterable<Buffer>) {
+          for await (const chunk of source) {
+            arm();
+            bytes += chunk.length;
+            if (bytes > maxBytes) throw new Error(`The download is larger than ${maxBytes} bytes.`);
+            hash.update(chunk);
+            o.onProgress?.(bytes, total);
+            yield chunk;
+          }
+        },
+        fs.createWriteStream(file),
+        { signal },
+      );
+      const sha256 = hash.digest("hex");
+      if (o.sha256 && sha256 !== o.sha256.toLowerCase()) {
+        throw new Error(`Checksum mismatch: the registry lists ${o.sha256}, the download is ${sha256}.`);
+      }
+      return { file, bytes, sha256, verified: !!o.sha256 };
+    } catch (e) {
+      await fsp.rm(file, { force: true }).catch(() => undefined);
+      if (signal.aborted) throw abortError(signal);
+      throw e;
+    }
+  }
+}
+
+/** Settles with `p`, or rejects as soon as `signal` aborts (a request that never answers). */
+function untilAborted<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(abortError(signal));
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
 }
