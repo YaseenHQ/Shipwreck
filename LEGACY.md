@@ -15,3 +15,12 @@ replaces; nothing here is removed before its replacement is wired.
 | `shipwreck.codeLens.todo` setting (still read by `src/editorIntegration.ts`) | `shipwreck.todoCodeLens` (default off) | WP0 |
 | `"when": "false"` Command Palette entries for the commands declared in 0.2.0 | the commands' registrations | WP0 |
 | Webview bundle `format: "iife"` in `esbuild.js` | `format: "esm"` with `splitting: true`, together with `type="module"` on the script tag and the CSP in `src/host/html.ts`, and the preview harness | WP0 |
+| `src/acp/connection.ts` (`AgentConnection`, the generation-tracking connection, its `shipwreck.acpV2` read and the 30 s init race) | `createAgentLauncher` in `src/acp/launcher.ts` with `src/acp/negotiate.ts`, `v2/client.ts` and `v1/client.ts` | WP1 |
+| `src/acp/v2/adapter.ts` (v2 to v1 translation and the writable-interception shim) and `src/acp/v2/init.ts` | `V2Client` on SDK `experimental/v2`; the SDK repeats `initialize` after the probe | WP1 |
+| `src/acp/v2/project.ts` and `src/acp/v2/turns.ts` (v2 projected back to v1 entries and pending-until-idle turns) | `src/acp/v2/events.ts` (DomainEvents) and `state` events | WP1 |
+| `src/acp/v2/negotiate.ts` | `src/acp/negotiate.ts` | WP1 |
+| `src/acp/process.ts` (`spawnProcess`, `killProcessTree` after the root died) | `src/acp/agentProcess.ts` and `native/launch` (Job Object launcher) | WP1 |
+| `src/acp/pool.ts` (`AgentPool` with the 60 s reap interval, `MAX_LIVE_AGENTS` 4) | `src/acp/agentPool.ts` (`retain`, per-entry idle timers, `maxLive` 2) | WP1 |
+| `src/acp/terminalManager.ts` (VS Code terminals for v1, cwd-relative command lookup) | `src/acp/terminals/clientTerminals.ts` | WP1 |
+| `scripts/mock-agent.js` (still used by `scripts/devhost-smoke.js`) | `test/fakes/fake-agent.mjs` | WP1 |
+| README "`scripts/smoke-acp.js` runs the ACP handshake" paragraph (the script is deleted) | the bench's ACP launch section (`npm run bench`) | WP1 |
