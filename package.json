@@ -62,6 +62,11 @@
           "type": "webview",
           "icon": "media/brand/shipwreck.svg",
           "when": "shipwreck.noSecondarySidebar"
+        },
+        {
+          "id": "shipwreck.sessions",
+          "name": "Sessions",
+          "when": "shipwreck.sessionsView && shipwreck.noSecondarySidebar"
         }
       ],
       "shipwreck-secondary": [
@@ -71,6 +76,11 @@
           "type": "webview",
           "icon": "media/brand/shipwreck.svg",
           "when": "!shipwreck.noSecondarySidebar"
+        },
+        {
+          "id": "shipwreck.sessionsSecondary",
+          "name": "Sessions",
+          "when": "shipwreck.sessionsView && !shipwreck.noSecondarySidebar"
         }
       ]
     },
@@ -200,6 +210,71 @@
         "command": "shipwreck.addTerminalSelectionToChat",
         "title": "Add Terminal Selection to Shipwreck",
         "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.newChatTab",
+        "title": "New Chat in Editor Tab",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.exportMarkdown",
+        "title": "Export Chat as Markdown",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.showAcpLog",
+        "title": "Show ACP Traffic Log",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.permission.approve",
+        "title": "Approve Permission Request",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.permission.reject",
+        "title": "Reject Permission Request",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.addNoteForAgent",
+        "title": "Add Note for Agent",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sendNotes",
+        "title": "Send Notes to Agent",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.fixWithAgent",
+        "title": "Fix with Agent",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sessions.open",
+        "title": "Open Session",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sessions.pin",
+        "title": "Pin Session",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sessions.archive",
+        "title": "Archive Session",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sessions.markDone",
+        "title": "Mark Session Done",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sessions.delete",
+        "title": "Delete Session",
+        "category": "Shipwreck"
       }
     ],
     "menus": {
@@ -210,6 +285,58 @@
         },
         {
           "command": "shipwreck.closeAgents",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.newChatTab",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.exportMarkdown",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.showAcpLog",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.permission.approve",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.permission.reject",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.addNoteForAgent",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sendNotes",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.fixWithAgent",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sessions.open",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sessions.pin",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sessions.archive",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sessions.markDone",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sessions.delete",
           "when": "false"
         }
       ],
@@ -398,6 +525,38 @@
             "default": false,
             "order": 7,
             "description": "Use the draft ACP v2 protocol with agents that support it. Agents that only speak v1 keep using v1. Applies when an agent next starts."
+          },
+          "shipwreck.ide.mcpTransport": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "http",
+              "stdio"
+            ],
+            "enumDescriptions": [
+              "HTTP when the agent supports it, otherwise stdio.",
+              "A local HTTP server bound to 127.0.0.1 with a per-window token.",
+              "A helper process the agent starts over stdio."
+            ],
+            "default": "auto",
+            "order": 8,
+            "markdownDescription": "How agents reach the `vscode` MCP server with editor tools. Applies to new chats."
+          },
+          "shipwreck.trace": {
+            "type": "string",
+            "enum": [
+              "off",
+              "messages",
+              "verbose"
+            ],
+            "enumDescriptions": [
+              "No ACP traffic log.",
+              "Log each ACP message method and direction.",
+              "Log full ACP messages, including their content."
+            ],
+            "default": "off",
+            "order": 9,
+            "description": "Record ACP traffic between Shipwreck and agents in the ACP log."
           }
         }
       },
@@ -429,6 +588,28 @@
             "default": true,
             "order": 4,
             "description": "Show \"Implement with <agent>\" above TODO and FIXME comments."
+          },
+          "shipwreck.todoCodeLens": {
+            "type": "boolean",
+            "default": false,
+            "order": 5,
+            "description": "Show \"Implement with <agent>\" above TODO and FIXME comments."
+          },
+          "shipwreck.notifications": {
+            "type": "string",
+            "enum": [
+              "whenHidden",
+              "always",
+              "never"
+            ],
+            "enumDescriptions": [
+              "Notify when a chat you are not looking at needs input or finishes.",
+              "Notify whenever a chat needs input or finishes.",
+              "Never notify."
+            ],
+            "default": "whenHidden",
+            "order": 6,
+            "description": "When to show a notification for a chat that needs input or has finished."
           }
         }
       },
@@ -506,6 +687,16 @@
             "default": true,
             "order": 2,
             "description": "Snapshot your workspace with Git at the start and end of each turn, so Changes lists every file the agent touched, including through terminal commands, and can undo them. Snapshots live in the extension's storage, never in your repository. Without Git, only edits made through the editor are tracked."
+          },
+          "shipwreck.permissions.allowedCommands": {
+            "type": "array",
+            "scope": "machine",
+            "items": {
+              "type": "string"
+            },
+            "default": [],
+            "order": 3,
+            "markdownDescription": "Command prefixes agents may run without asking, for example `npm test` or `git status`. A chained command is allowed only when every part matches."
           }
         }
       }
@@ -526,6 +717,18 @@
         "key": "ctrl+n",
         "mac": "cmd+n",
         "when": "(focusedView == shipwreck.chat || focusedView == shipwreck.chatSecondary) && config.shipwreck.newChatShortcut"
+      },
+      {
+        "command": "shipwreck.permission.approve",
+        "key": "ctrl+alt+y",
+        "mac": "cmd+alt+y",
+        "when": "shipwreck.permissionPending"
+      },
+      {
+        "command": "shipwreck.permission.reject",
+        "key": "ctrl+alt+n",
+        "mac": "cmd+alt+n",
+        "when": "shipwreck.permissionPending"
       }
     ]
   },
