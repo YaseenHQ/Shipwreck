@@ -1,8 +1,9 @@
-import * as cp from "child_process";
 import * as crypto from "crypto";
 import * as fs from "fs";
 import * as fsp from "fs/promises";
 import * as path from "path";
+import { clearStaleLock, GitError as HelperGitError, GitRunner } from "./edits/gitHelpers";
+import type { WatchSource } from "./edits/watcher";
 
 /** Untracked files larger than this are left out of snapshots. */
 const MAX_UNTRACKED_FILE = 5 * 1024 * 1024;
@@ -52,16 +53,25 @@ const keyOf = (p: string) => {
   return caseInsensitive ? n.toLowerCase() : n;
 };
 
-export class GitError extends Error {}
+export { HelperGitError as GitError };
+const GitError = HelperGitError;
 
 export class Snapshotter {
   private readonly stores = new Map<string, Promise<GitStore | undefined>>();
   private readonly queues = new Map<string, Promise<unknown>>();
+  private readonly runner: GitRunner;
+  /** Last snapshot per work tree, reusable while the watcher reports no change. */
+  private readonly last = new Map<string, { snap: Snapshot; clean: boolean }>();
+  private readonly watched = new Set<string>();
 
   constructor(
     private readonly baseDir: string,
     private readonly gitPath: () => Promise<string | undefined>,
-  ) {}
+    /** When given, a snapshot is reused until the watcher reports a change under its folder. */
+    private readonly watch?: WatchSource,
+  ) {
+    this.runner = new GitRunner(gitPath);
+  }
 
   private async git(
     store: Pick<GitStore, "gitDir" | "workTree"> & Partial<GitStore>,
@@ -82,13 +92,20 @@ export class Snapshotter {
     if (store.objectDir) env.GIT_OBJECT_DIRECTORY = store.objectDir;
     if (store.alternates?.length) env.GIT_ALTERNATE_OBJECT_DIRECTORIES = store.alternates.join(path.delimiter);
     const full = ["-c", "core.quotepath=false", "-c", "gc.auto=0", "-c", "core.fsmonitor=false", "-c", "core.safecrlf=false", ...args];
-    return run(bin, full, store.workTree, env, input);
+    return this.runner.run(full, { cwd: store.workTree, env, input, timeoutMs: GIT_TIMEOUT_MS });
   }
 
-  /** Runs store operations one at a time: they share one index file. */
+  /**
+   * Runs store operations one at a time: they share one index file. An
+   * operation that timed out keeps running; the next one waits for it.
+   */
   private serial<T>(key: string, fn: () => Promise<T>): Promise<T> {
     const prev = this.queues.get(key) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
+    const start = async () => {
+      await this.runner.idle();
+      return fn();
+    };
+    const next = prev.then(start, start);
     this.queues.set(key, next.catch(() => undefined));
     return next;
   }
@@ -116,7 +133,7 @@ export class Snapshotter {
     let repo: { top: string; gitDir: string; objects: string; index: string } | undefined;
     try {
       const out = (
-        await run(bin, ["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects", "--git-path", "index"], root, env)
+        await this.runner.run(["rev-parse", "--show-toplevel", "--absolute-git-dir", "--git-path", "objects", "--git-path", "index"], { cwd: root, env })
       )
         .toString("utf8")
         .split(/\r?\n/);
@@ -151,8 +168,8 @@ export class Snapshotter {
       store = { gitDir, workTree, indexFile: path.join(gitDir, "index"), objectDir: path.join(gitDir, "objects"), alternates: [] };
       if (fs.existsSync(gitDir) && (await this.oversized(store))) await fsp.rm(gitDir, { recursive: true, force: true });
       if (!fs.existsSync(path.join(gitDir, "HEAD"))) {
-        await run(bin, ["init", "--quiet", "--bare", gitDir], dir, env);
-        const cfg = (k: string, v: string) => run(bin, ["--git-dir", gitDir, "config", k, v], dir, env);
+        await this.runner.run(["init", "--quiet", "--bare", gitDir], { cwd: dir, env });
+        const cfg = (k: string, v: string) => this.runner.run(["--git-dir", gitDir, "config", k, v], { cwd: dir, env });
         await cfg("core.bare", "false");
         await cfg("core.autocrlf", "false");
         await cfg("core.safecrlf", "false");
@@ -178,8 +195,16 @@ export class Snapshotter {
     if (!(await fsp.stat(root).then((s) => s.isDirectory(), () => false))) return undefined;
     const store = await this.store(root);
     if (!store) return undefined;
-    return this.serial(keyOf(store.workTree), async () => {
+    const k = keyOf(store.workTree);
+    this.watchStore(k, store.workTree);
+    return this.serial(k, async () => {
+      const reuse = this.last.get(k);
+      if (reuse?.clean) return reuse.snap;
+      // Cleared before the work, so a change during it makes the result unreusable.
+      this.last.delete(k);
       try {
+        // A killed or crashed git leaves index.lock behind; every later operation would fail on it.
+        await clearStaleLock(store.indexFile);
         const untracked = await this.untracked(store);
         await this.git(store, ["add", "--update", "--ignore-errors", "--", "."]).catch((e) => {
           // --ignore-errors still exits 1 after adding what it could.
@@ -195,12 +220,22 @@ export class Snapshotter {
           });
         }
         const tree = (await this.git(store, ["write-tree"])).toString("utf8").trim();
-        return /^[0-9a-f]{40,64}$/.test(tree) ? { store, tree } : undefined;
+        if (!/^[0-9a-f]{40,64}$/.test(tree)) return undefined;
+        const snap = { store, tree };
+        if (this.watch && this.watched.has(k)) this.last.set(k, { snap, clean: true });
+        return snap;
       } catch (err) {
         console.warn("[acp] change snapshot failed for", store.workTree, err instanceof Error ? err.message : err);
         return undefined;
       }
     });
+  }
+
+  private watchStore(k: string, workTree: string): void {
+    if (!this.watch || this.watched.has(k)) return;
+    this.watched.add(k);
+    const dirty = () => this.last.delete(k);
+    this.watch.watch(workTree, dirty, dirty);
   }
 
   private async untracked(store: GitStore): Promise<string[]> {
@@ -271,29 +306,4 @@ async function readAlternates(objects: string): Promise<string[]> {
   } catch {
     return [];
   }
-}
-
-function run(bin: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, input?: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const child = cp.spawn(bin, args, { cwd, env, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
-    const out: Buffer[] = [];
-    const err: Buffer[] = [];
-    const timer = setTimeout(() => child.kill(), GIT_TIMEOUT_MS);
-    child.stdout.on("data", (d: Buffer) => out.push(d));
-    child.stderr.on("data", (d: Buffer) => err.push(d));
-    child.on("error", (e) => {
-      clearTimeout(timer);
-      reject(new GitError(e.message));
-    });
-    child.on("close", (code) => {
-      clearTimeout(timer);
-      if (code === 0) resolve(Buffer.concat(out));
-      else {
-        const sub = args.find((a, i) => !a.startsWith("-") && args[i - 1] !== "-c" && args[i - 1] !== "--git-dir");
-        reject(new GitError(`git ${sub} failed (${code}): ${Buffer.concat(err).toString("utf8").trim()}`));
-      }
-    });
-    child.stdin.on("error", () => undefined);
-    child.stdin.end(input);
-  });
 }

@@ -1,5 +1,6 @@
+import type { Entry } from "../protocol";
 import type { ChatEntry, Part } from "../types";
-import { diffHunks, diffStats } from "../diffstats";
+import { lineStats } from "../diffstats";
 
 export const HANDOFF_BUDGET_BYTES = 64_000;
 
@@ -19,6 +20,23 @@ interface Item {
 
 const enc = new TextEncoder();
 const bytes = (s: string) => enc.encode(s).length;
+
+/** Diff stats per (immutable) diff object, so repeated handoffs do not re-diff the same edit. */
+const statsMemo = new WeakMap<object, { add: number; del: number }>();
+function cachedStats(diff: { oldText?: string | null; newText: string }): { add: number; del: number } {
+  let s = statsMemo.get(diff);
+  if (!s) {
+    s = lineStats(diff.oldText, diff.newText);
+    statsMemo.set(diff, s);
+  }
+  return s;
+}
+
+/** The longest prefix of `s` that fits in `max` UTF-8 bytes, in one encoding pass. */
+function cutToBytes(s: string, max: number): string {
+  const buf = new Uint8Array(max);
+  return s.slice(0, enc.encodeInto(s, buf).read);
+}
 
 function textParts(parts: Part[] | undefined): string {
   return (parts ?? [])
@@ -59,7 +77,7 @@ function itemize(
         if (loc) line += ` ${shortPath(loc)}`;
         const diff = t.content?.find((c) => c.type === "diff");
         if (diff && diff.type === "diff") {
-          const s = diffStats(diffHunks(diff.oldText, diff.newText));
+          const s = cachedStats(diff);
           line += ` (+${s.add} −${s.del})`;
         }
         line += ` → ${t.status ?? "done"}`;
@@ -94,10 +112,13 @@ function fmt(i: Item): string {
   return `### ${i.header}\n${i.lines.join("\n")}`;
 }
 
+function gapMarker(n: number): string {
+  return `[… ${n} earlier item${n === 1 ? "" : "s"} omitted — the full transcript is attached]`;
+}
+
 function render(
   items: Item[],
-  kept: { item: Item; text: string }[],
-  omitted: number,
+  kept: { idx: number; text: string }[],
   agentName: (id: string) => string,
 ): string {
   const names = [
@@ -112,15 +133,14 @@ function render(
   const parts = [
     `Context from earlier in this thread${withClause}. This is background — the user's new request follows after it.`,
   ];
-  for (let k = 0; k < kept.length; k++) {
-    // Insert the omission marker before the first kept item that follows a gap.
-    if (k === 1 && omitted > 0) {
-      parts.push(
-        `[… ${omitted} earlier item${omitted === 1 ? "" : "s"} omitted — the full transcript is attached]`,
-      );
-    }
-    parts.push(kept[k].text);
+  // Every run of omitted items gets its own marker, where it was.
+  let next = 0;
+  for (const k of kept) {
+    if (k.idx > next) parts.push(gapMarker(k.idx - next));
+    parts.push(k.text);
+    next = k.idx + 1;
   }
+  if (items.length > next) parts.push(gapMarker(items.length - next));
   return parts.join("\n\n");
 }
 
@@ -133,10 +153,29 @@ export function buildHandoff(
     currentAgentId: string;
   },
 ): HandoffResult | null {
-  const items = itemize(entries, opts.agentName);
+  return budgeted(itemize(entries, opts.agentName), opts);
+}
+
+/**
+ * The same handoff over 0.2.0 transcript entries. Diff stats come from the
+ * entries (computed once on ingest); `agentOf` names the agent of a message.
+ */
+export function buildHandoffFromEntries(
+  entries: Entry[],
+  opts: {
+    budgetBytes: number;
+    agentName: (id: string) => string;
+    currentAgentId: string;
+    agentOf?: (e: Entry) => string | undefined;
+  },
+): HandoffResult | null {
+  return budgeted(itemizeEntries(entries, opts.agentName, opts.agentOf), opts);
+}
+
+function budgeted(items: Item[], opts: { budgetBytes: number; agentName: (id: string) => string }): HandoffResult | null {
   if (!items.length) return null;
 
-  const kept: { item: Item; text: string }[] = [];
+  const kept: { idx: number; text: string }[] = [];
   const keepIdx = new Set<number>();
   let used = 0;
 
@@ -160,9 +199,7 @@ export function buildHandoff(
       if (i > firstUser) suffixAdded++;
     } else if (i === items.length - 1 && suffixAdded === 0) {
       // The newest item alone exceeds the budget — keep a truncated half.
-      const half = Math.floor(opts.budgetBytes / 2);
-      let cut = text;
-      while (bytes(cut) > half && cut.length > 0) cut = cut.slice(0, -256);
+      const cut = cutToBytes(text, Math.floor(opts.budgetBytes / 2));
       truncated = {
         idx: i,
         text: `${cut}\n… [truncated — see transcript]`,
@@ -174,18 +211,73 @@ export function buildHandoff(
 
   const keptItems = [...keepIdx].sort((a, b) => a - b);
   for (const i of keptItems) {
-    kept.push({ item: items[i], text: truncated?.idx === i ? truncated.text : fmt(items[i]) });
+    kept.push({ idx: i, text: truncated?.idx === i ? truncated.text : fmt(items[i]) });
   }
   const omitted = items.length - kept.length;
   const agents = [
     ...new Set(items.map((i) => i.agentId).filter((x): x is string => !!x)),
   ];
   return {
-    text: render(items, kept, omitted, opts.agentName),
+    text: render(items, kept, opts.agentName),
     included: kept.length,
     omitted,
     agents,
   };
+}
+
+function itemizeEntries(
+  entries: Entry[],
+  agentName: (id: string) => string,
+  agentOf: (e: Entry) => string | undefined = () => undefined,
+): Item[] {
+  const items: Item[] = [];
+  for (const e of entries) {
+    switch (e.kind) {
+      case "user_message": {
+        const text = textParts(e.parts as Part[]);
+        if (text) items.push({ kind: "user", header: "User", lines: [text] });
+        break;
+      }
+      case "agent_message": {
+        const text = textParts(e.parts as Part[]);
+        if (!text) break;
+        const agentId = agentOf(e);
+        items.push({ kind: "agent", header: agentId ? agentName(agentId) : "Assistant", lines: [text], agentId });
+        break;
+      }
+      case "tool_call": {
+        let line = `- ${e.toolKind ?? "tool"} ${e.title || e.name || ""}`.trimEnd();
+        const loc = e.locations?.[0]?.path;
+        if (loc) line += ` ${shortPath(loc)}`;
+        const diffs = e.content.filter((c) => c.type === "diff");
+        if (diffs.length) {
+          let add = 0;
+          let del = 0;
+          for (const d of diffs) {
+            add += d.stats.add;
+            del += d.stats.del;
+          }
+          line += ` (+${add} −${del})`;
+        }
+        line += ` → ${e.status}`;
+        const prev = items[items.length - 1];
+        if (prev && (prev.kind === "agent" || prev.kind === "tool")) prev.lines.push(line);
+        else items.push({ kind: "tool", header: "Tools", lines: [line], agentId: agentOf(e) });
+        break;
+      }
+      case "plan":
+        items.push({
+          kind: "plan",
+          header: "Plan",
+          lines: e.body.type === "items" ? e.body.items.map((p) => `- [${p.status}] ${p.content}`) : [e.body.markdown],
+          agentId: agentOf(e),
+        });
+        break;
+      default:
+        break;
+    }
+  }
+  return items;
 }
 
 /** The full transcript — every eligible item, no budget, same format. */
