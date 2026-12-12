@@ -5,6 +5,11 @@ const fs = require("fs");
 /**
  * The three bundles. Exported so the bench and the build smoke test measure
  * exactly what ships.
+ *
+ * Production builds are minified with external source maps (written next to
+ * the bundle without a sourceMappingURL comment; the VSIX allow-list in
+ * package.json keeps them out). Development builds (`npm run build:dev`,
+ * used by F5) are not minified and link their maps.
  * @param {{ production: boolean }} o
  * @returns {{ extension: import('esbuild').BuildOptions, bridge: import('esbuild').BuildOptions, webview: import('esbuild').BuildOptions }}
  */
@@ -17,8 +22,8 @@ function configs({ production }) {
       external: ["vscode"],
       format: "cjs",
       platform: "node",
-      target: "node18",
-      sourcemap: !production,
+      target: "node20",
+      sourcemap: production ? "external" : "linked",
       minify: production,
       logLevel: "info",
     },
@@ -28,8 +33,8 @@ function configs({ production }) {
       outfile: "dist/ideBridge.js",
       format: "cjs",
       platform: "node",
-      target: "node18",
-      sourcemap: false,
+      target: "node20",
+      sourcemap: production ? "external" : "linked",
       minify: production,
       logLevel: "info",
     },
@@ -41,29 +46,40 @@ function configs({ production }) {
       format: "iife",
       platform: "browser",
       target: "es2020",
-      sourcemap: !production,
+      sourcemap: production ? "external" : "linked",
       minify: production,
       logLevel: "info",
     },
   };
 }
 
+/* Writes each build's metafile to dist/meta/<name>.json for size checks. */
+const writeMeta = (name) => ({
+  name: "shipwreck-metafile",
+  setup(build) {
+    build.onEnd((result) => {
+      if (!result.metafile) return;
+      fs.mkdirSync(path.join(__dirname, "dist", "meta"), { recursive: true });
+      fs.writeFileSync(path.join(__dirname, "dist", "meta", `${name}.json`), JSON.stringify(result.metafile));
+    });
+  },
+});
+
 async function main() {
   const production = process.argv.includes("--production");
   const watch = process.argv.includes("--watch");
   fs.mkdirSync(path.join(__dirname, "dist"), { recursive: true });
-  const c = configs({ production });
-  const ext = await esbuild.context(c.extension);
-  const bridge = await esbuild.context(c.bridge);
-  const web = await esbuild.context(c.webview);
+  const contexts = await Promise.all(
+    Object.entries(configs({ production })).map(([name, c]) =>
+      esbuild.context({ ...c, metafile: true, plugins: [...(c.plugins ?? []), writeMeta(name)] }),
+    ),
+  );
   if (watch) {
-    await Promise.all([ext.watch(), bridge.watch(), web.watch()]);
+    await Promise.all(contexts.map((c) => c.watch()));
     console.log("watching…");
   } else {
-    await Promise.all([ext.rebuild(), bridge.rebuild(), web.rebuild()]);
-    await ext.dispose();
-    await bridge.dispose();
-    await web.dispose();
+    await Promise.all(contexts.map((c) => c.rebuild()));
+    await Promise.all(contexts.map((c) => c.dispose()));
   }
 }
 

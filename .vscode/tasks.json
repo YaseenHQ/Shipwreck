@@ -10,6 +10,13 @@
     },
     {
       "type": "npm",
+      "script": "build:dev",
+      "problemMatcher": "$tsc",
+      "group": "build",
+      "label": "npm: build:dev"
+    },
+    {
+      "type": "npm",
       "script": "watch",
       "isBackground": true,
       "problemMatcher": [],
