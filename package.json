@@ -698,6 +698,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit && eslint .",
     "test": "vitest run",
+    "test:e2e": "node test/e2e/run.cjs",
     "bench": "node scripts/bench.js",
     "check-size": "node scripts/check-size.js",
     "package": "node esbuild.js --production && node native/launch/build.js && vsce package --no-dependencies"

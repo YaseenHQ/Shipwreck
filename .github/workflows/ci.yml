@@ -34,3 +34,7 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: node scripts/check-size.js --strict
+      # The built extension in a real VS Code, on a virtual display.
+      - name: End-to-end in VS Code
+        if: runner.os == 'Linux'
+        run: xvfb-run -a npm run test:e2e
