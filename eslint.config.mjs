@@ -55,6 +55,7 @@ export default [
       ".claude/**",
       ".ref/**",
       "coverage/**",
+      ".vscode-test/**",
       // Plain-Node bench and build helpers.
       "scripts/**",
     ],
