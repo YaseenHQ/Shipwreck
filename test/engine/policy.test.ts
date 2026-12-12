@@ -52,6 +52,23 @@ describe("command allow-list", () => {
     expect(commandAllowed("npm test", [])).toBe(false);
   });
 
+  it("asks when cmd.exe or PowerShell would split the command differently from bash", () => {
+    const git = ["git log"];
+    // cmd.exe and PowerShell: a backslash does not escape a double quote, so `&` and `;` are live there.
+    expect(commandAllowed('git log "\\" & del /q C:\\x & \\""', git)).toBe(false);
+    expect(commandAllowed('git log "\\" ; Remove-Item C:\\x ; \\""', git)).toBe(false);
+    // PowerShell expands $( ) after a backslash; cmd.exe reads single quotes as plain text.
+    expect(commandAllowed('git log "\\$(Remove-Item x)"', git)).toBe(false);
+    expect(commandAllowed("git log 'a & del x'", git)).toBe(false);
+    expect(commandAllowed("git log \\& del x", git)).toBe(false);
+    expect(commandAllowed("git log \\\nRemove-Item x", git)).toBe(false);
+    // cmd.exe's escape character and variable expansion.
+    expect(commandAllowed("git log ^& del x", git)).toBe(false);
+    expect(commandAllowed('git log "%X%"', git)).toBe(false);
+    // Plain quoting still matches.
+    expect(commandAllowed('git log "two words" \'and more\'', git)).toBe(true);
+  });
+
   it("never allows a command with bidi or zero-width characters", () => {
     expect(commandAllowed("npm test‮", allowed)).toBe(false);
     expect(commandAllowed("ls​", allowed)).toBe(false);

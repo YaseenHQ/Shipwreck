@@ -10,6 +10,10 @@
  *    `$(…)`, backticks) is allowed only when every segment matches.
  *    Anything the splitter cannot read with certainty (unbalanced quotes,
  *    redirections, process substitution, invisible characters) is asked.
+ *    The splitter reads bash quoting, and the command may run under
+ *    cmd.exe or PowerShell, which quote and escape differently. So any
+ *    text bash would read as quoted or escaped must not contain a character
+ *    another shell treats as a separator, and cmd's `^` and `%` are asked.
  */
 
 import type { PermissionAnswer, PermissionAsk, PermissionOption } from "../protocol";
@@ -38,12 +42,22 @@ export function revealInvisible(text: string): string {
 
 /* ================= command splitting ================= */
 
+/** Separators and redirections in bash, cmd.exe or PowerShell. Bash-quoted text holding one is asked. */
+const SEPARATOR = /[&|;<>\n\r]/;
+/** cmd.exe's escape character and variable expansion (which runs before cmd splits the line). */
+const CMD_SPECIAL = /[\^%]/;
+/** After an unquoted backslash: characters other shells read as live (a backslash escapes nothing there). */
+const ESCAPED_LIVE = /[&|;<>"'`$(){}\n\r]/;
+/** After a backslash inside double quotes: bash drops the backslash, cmd.exe and PowerShell keep it and read the character as live. */
+const DQ_ESCAPED_LIVE = /["$`]/;
+
 /**
  * Splits a shell command into the simple commands it runs, as word lists.
- * Returns undefined when the command cannot be split with certainty.
+ * Returns undefined when the command cannot be split with certainty, or
+ * when another shell could split it differently.
  */
 export function splitCommand(command: string): string[][] | undefined {
-  if (hasInvisible(command)) return undefined;
+  if (hasInvisible(command) || CMD_SPECIAL.test(command)) return undefined;
   const segments: string[][] = [];
   let words: string[] = [];
   let word = "";
@@ -63,7 +77,9 @@ export function splitCommand(command: string): string[][] | undefined {
     if (c === "'") {
       const close = command.indexOf("'", i + 1);
       if (close < 0) return undefined;
-      word += command.slice(i + 1, close);
+      const text = command.slice(i + 1, close);
+      if (SEPARATOR.test(text)) return undefined;
+      word += text;
       inWord = true;
       i = close;
     } else if (c === '"') {
@@ -72,20 +88,23 @@ export function splitCommand(command: string): string[][] | undefined {
       for (; j < command.length && command[j] !== '"'; j++) {
         const d = command[j];
         // Expansion inside double quotes runs code too.
-        if (d === "`" || (d === "$" && command[j + 1] === "(")) return undefined;
-        if (d === "\\" && j + 1 < command.length) text += command[++j];
-        else text += d;
+        if (d === "`" || (d === "$" && command[j + 1] === "(") || SEPARATOR.test(d)) return undefined;
+        if (d === "\\" && j + 1 < command.length) {
+          const next = command[j + 1];
+          if (DQ_ESCAPED_LIVE.test(next)) return undefined;
+          // Bash drops the backslash only before `\` (and the live characters asked above).
+          if (next === "\\") j++;
+          text += command[j];
+        } else text += d;
       }
       if (j >= command.length) return undefined;
       word += text;
       inWord = true;
       i = j;
     } else if (c === "\\") {
-      if (i + 1 >= command.length) return undefined;
-      if (command[i + 1] !== "\n") {
-        word += command[i + 1];
-        inWord = true;
-      }
+      if (i + 1 >= command.length || ESCAPED_LIVE.test(command[i + 1])) return undefined;
+      word += command[i + 1];
+      inWord = true;
       i++;
     } else if (c === "$" && command[i + 1] === "(") {
       const close = matchParen(command, i + 1);
