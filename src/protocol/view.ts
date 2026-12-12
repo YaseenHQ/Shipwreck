@@ -198,6 +198,8 @@ export type ChatAction =
   | { type: "reviewChanges"; entryId: string; path?: string }
   /** Restore files to their content before the turn (`path`: just that file). Asks first. */
   | { type: "revertChanges"; entryId: string; path?: string }
+  /** Put back changes that Undo restored (`path`: just that file). */
+  | { type: "redoChanges"; entryId: string; path?: string }
   | { type: "editsReview" | "editsUndo" | "editsKeep"; entryIds: string[]; path?: string }
   | { type: "revealTerminal"; terminalId: string }
   | { type: "installAgent"; agentId: string }

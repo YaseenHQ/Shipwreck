@@ -20,7 +20,7 @@ import type { Workbench } from "./workbench";
 export interface DispatchDeps {
   wb: Workbench;
   registry: SessionRegistry;
-  changes?: Pick<ChangeTrackerPort, "review" | "revert" | "keep">;
+  changes?: Pick<ChangeTrackerPort, "review" | "revert" | "keep" | "redo">;
   editor: EditorBridge;
   diffs: DiffContentStore;
   agents: {
@@ -54,11 +54,21 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
   };
 
   /** Mark files of the given changes entries as kept or reverted in the transcript. */
-  const markFiles = (threadId: string, entryIds: readonly string[], state: "kept" | "reverted", only?: string, failed: readonly string[] = []) => {
+  /** Set the files' review state; `from` limits it to files in that state. */
+  const markFiles = (
+    threadId: string,
+    entryIds: readonly string[],
+    state: "pending" | "kept" | "reverted",
+    only?: string,
+    failed: readonly string[] = [],
+    from?: "reverted",
+  ) => {
     const { t, entries } = turnsOf(threadId, entryIds);
     if (!t) return;
     for (const e of entries) {
-      const files = e.files.map((f) => (only && f.path !== only) || failed.includes(f.path) || f.attribution === "other" ? f : { ...f, state });
+      const skip = (f: (typeof e.files)[number]) =>
+        (only && f.path !== only) || failed.includes(f.path) || f.attribution === "other" || (from && f.state !== from);
+      const files = e.files.map((f) => (skip(f) ? f : { ...f, state }));
       t.publish(t.transcript.patch(e.key, { files }));
     }
   };
@@ -82,6 +92,16 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
     if (res.status !== "done") return;
     markFiles(threadId, entryIds, "reverted", only, res.failed.map((f) => f.path));
     if (res.failed.length) void vscode.window.showErrorMessage(`Could not restore ${res.failed.map((f) => `${f.path} (${f.error})`).join(", ")}`);
+  };
+
+  const redo = async (threadId: string, entryIds: readonly string[], only?: string) => {
+    if (!d.changes?.redo) return;
+    const { turnIds } = turnsOf(threadId, entryIds);
+    if (!turnIds.length) return;
+    const res = await d.changes.redo(threadId, turnIds, only);
+    if (res.status !== "done") return;
+    markFiles(threadId, entryIds, "pending", only, res.failed.map((f) => f.path), "reverted");
+    if (res.failed.length) void vscode.window.showErrorMessage(`Could not put back ${res.failed.map((f) => `${f.path} (${f.error})`).join(", ")}`);
   };
 
   return async (msg, from) => {
@@ -199,6 +219,11 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
       case "editsUndo": {
         const id = thread(from, msg);
         if (id) await undo(id, msg.type === "revertChanges" ? [msg.entryId] : msg.entryIds, msg.path);
+        return undefined;
+      }
+      case "redoChanges": {
+        const id = thread(from, msg);
+        if (id) await redo(id, [msg.entryId], msg.path);
         return undefined;
       }
       case "editsKeep": {

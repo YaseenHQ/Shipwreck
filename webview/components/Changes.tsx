@@ -3,7 +3,7 @@ import type { ChangedFile } from "../../src/protocol/domain";
 import type { WorkspaceInfo } from "../../src/types";
 import type { EntryOf } from "../model";
 import { post, useStore } from "../store";
-import { IconFile, IconUndo } from "../icons";
+import { IconFile, IconRedo, IconUndo } from "../icons";
 
 const VISIBLE = 6;
 
@@ -79,6 +79,16 @@ function ChangeRow({ entryId, file, workspace }: { entryId: string; file: Change
           <IconUndo size={13} />
         </button>
       )}
+      {file.state === "reverted" && (
+        <button
+          className="changes-undo"
+          title="Redo changes"
+          aria-label={`Redo changes to ${name}`}
+          onClick={() => post({ type: "redoChanges", entryId, path: file.path })}
+        >
+          <IconRedo size={13} />
+        </button>
+      )}
     </li>
   );
 }
@@ -91,6 +101,7 @@ export const ChangesCard = memo(function ChangesCard({ entry }: { entry: EntryOf
   const totals = useMemo(() => mine.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 }), [mine]);
   const count = mine.length;
   const allSettled = mine.every((f) => f.state === "reverted" || f.state === "kept");
+  const anyReverted = mine.some((f) => f.state === "reverted");
   const files = all ? entry.files : entry.files.slice(0, VISIBLE);
   const title = `${count} ${count === 1 ? "file" : "files"} changed${others ? ` · ${others} other` : ""}`;
 
@@ -106,6 +117,11 @@ export const ChangesCard = memo(function ChangesCard({ entry }: { entry: EntryOf
         {!allSettled && (
           <button className="changes-btn" onClick={() => post({ type: "revertChanges", entryId: entry.key })}>
             Undo
+          </button>
+        )}
+        {anyReverted && (
+          <button className="changes-btn" onClick={() => post({ type: "redoChanges", entryId: entry.key })}>
+            Redo
           </button>
         )}
       </div>
