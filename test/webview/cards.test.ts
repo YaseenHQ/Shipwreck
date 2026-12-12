@@ -62,12 +62,13 @@ async function render(entries: Entry[]) {
 const key = (el: Element, k: string) => React.act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true })));
 
 describe("permission card", () => {
-  it("takes focus; Enter picks the first allow option", async () => {
+  it("takes focus; Enter allows once even when 'always' is listed first", async () => {
     const { host, posted } = await render([permission]);
     const card = host.querySelector<HTMLElement>(".permission")!;
     expect(document.activeElement).toBe(card);
+    expect(card.textContent).toContain("Enter: Allow ·");
     key(card, "Enter");
-    expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([{ type: "permissionResponse", entryId: "p1", optionId: "always" }]);
+    expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([{ type: "permissionResponse", entryId: "p1", optionId: "once" }]);
   });
 
   it("Esc rejects once", async () => {

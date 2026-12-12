@@ -21,9 +21,9 @@ export function revealHidden(s: string): string {
   return s.replace(HIDDEN, (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`);
 }
 
-/** The option Enter picks: the first allow option. */
+/** The option Enter picks: a one-time allow, then any allow. A stray Enter must not grant a standing rule. */
 export function defaultAllow(options: readonly PermissionOption[]): PermissionOption | undefined {
-  return options.find((o) => o.kind.startsWith("allow"));
+  return options.find((o) => o.kind === "allow_once") ?? options.find((o) => o.kind.startsWith("allow"));
 }
 
 /** The option Esc picks: the first one-time reject, then any reject. */
