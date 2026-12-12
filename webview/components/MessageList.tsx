@@ -23,6 +23,22 @@ function endsTurn(keys: readonly string[], i: number): boolean {
   return true;
 }
 
+/** A mounted row, measured while it is mounted: it stops being observed when it scrolls out of the window. */
+function RowWrap({ observer, ...row }: { observer: ResizeObserver | null } & React.ComponentProps<typeof Row>): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!observer || !el) return;
+    observer.observe(el);
+    return () => observer.unobserve(el);
+  }, [observer]);
+  return (
+    <div ref={ref} data-key={row.entryKey} tabIndex={-1} className="row-wrap">
+      <Row {...row} />
+    </div>
+  );
+}
+
 /**
  * The transcript, windowed: only rows near the viewport are mounted, with
  * measured heights standing in for the rest. It follows the newest entry
@@ -83,11 +99,13 @@ export const MessageList = memo(function MessageList({
 
   useLayoutEffect(recompute, [recompute, measured]);
 
-  /* Measure mounted rows; follow the bottom when stuck. One callback per frame at most. */
-  const observer = useRef<ResizeObserver | null>(null);
-  useEffect(() => {
-    if (typeof ResizeObserver !== "function") return;
-    const ro = new ResizeObserver((records) => {
+  /*
+   * Measure mounted rows; follow the bottom when stuck. One callback per frame at most.
+   * Made on first render, so it exists before the first rows' layout effects observe them.
+   */
+  const [observer] = useState(() => {
+    if (typeof ResizeObserver !== "function") return null;
+    return new ResizeObserver((records) => {
       let changed = false;
       for (const r of records) {
         const el = r.target as HTMLElement;
@@ -103,13 +121,16 @@ export const MessageList = memo(function MessageList({
       if (sc && stick.current) sc.scrollTop = sc.scrollHeight;
       if (changed) setMeasured((n) => n + 1);
     });
-    observer.current = ro;
-    return () => ro.disconnect();
-  }, []);
+  });
+  useEffect(() => () => observer?.disconnect(), [observer]);
 
-  const rowRef = useCallback((el: HTMLDivElement | null) => {
-    if (el) observer.current?.observe(el);
-  }, []);
+  // Forget the heights of entries that are gone.
+  useLayoutEffect(() => {
+    const h = heights.current;
+    if (!h.size) return;
+    const present = new Set(keys);
+    for (const k of h.keys()) if (!present.has(k)) h.delete(k);
+  }, [keys]);
 
   // Follow the bottom on mount, new rows and thread switch.
   useLayoutEffect(() => {
@@ -171,14 +192,14 @@ export const MessageList = memo(function MessageList({
     const key = keys[i];
     const end = (!busy || i < keys.length - 1) && endsTurn(keys, i);
     rows.push(
-      <div key={key} ref={rowRef} data-key={key} tabIndex={-1} className="row-wrap">
-        <Row
-          threadId={threadId}
-          entryKey={key}
-          live={key === liveKey}
-          turnEnd={end ? (i === keys.length - 1 ? "last" : "earlier") : undefined}
-        />
-      </div>,
+      <RowWrap
+        key={key}
+        observer={observer}
+        threadId={threadId}
+        entryKey={key}
+        live={key === liveKey}
+        turnEnd={end ? (i === keys.length - 1 ? "last" : "earlier") : undefined}
+      />,
     );
   }
 

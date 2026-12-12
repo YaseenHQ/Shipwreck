@@ -119,6 +119,23 @@ describe("message list", () => {
     expect(scroller.scrollTop).toBe(200);
   });
 
+  it("observes only the mounted rows as the window moves", async () => {
+    const { host, scroller } = await mount(2000);
+    Object.defineProperty(scroller, "scrollHeight", { get: () => 200_000 });
+    const observed = () => observers.reduce((n, o) => n + o.els.size, 0);
+    const bottom = [...host.querySelectorAll(".row-wrap")];
+    expect(observed()).toBe(bottom.length);
+
+    scroller.scrollTop = 0;
+    scroller.dispatchEvent(new Event("scroll"));
+    await React.act(frame);
+
+    const top = [...host.querySelectorAll(".row-wrap")];
+    expect(top[0].getAttribute("data-key")).toBe("k0");
+    expect(observed()).toBe(top.length);
+    for (const el of bottom) expect(observers.some((o) => o.els.has(el))).toBe(false);
+  });
+
   it("streams 1,000 chunks into a 2,000-entry thread with at most one commit per frame", async () => {
     const { store, commits } = await mount(2000);
     const before = commits();
