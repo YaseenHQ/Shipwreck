@@ -1,7 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AgentInstaller, INSTALLED_KEY } from "../../src/agents/agentInstaller";
 import { AgentCatalog } from "../../src/agents/descriptors";
 import { IconStore } from "../../src/agents/iconStore";
@@ -246,6 +246,34 @@ describe("AgentService", () => {
       await svc.viewShown();
       expect(n.urls()).toEqual([REGISTRY_URL]);
       expect(svc.descriptors().length).toBeGreaterThan(5);
+      await svc.dispose();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("removes the 0.1.x catalog cache and icons when a view first shows, and keeps current icons", async () => {
+    const root = mkdtempSync(join(tmpdir(), "sw-service-"));
+    try {
+      const storageDir = join(root, "storage");
+      mkdirSync(join(storageDir, "icons"), { recursive: true });
+      for (const f of ["registry-cache.json", "icons/claude-code.svg", "icons/codex-0123456789ab.svg", "icons/index.json"]) {
+        writeFileSync(join(storageDir, f), "{}");
+      }
+      const svc = new AgentService({
+        storageDir,
+        state: new Memento(),
+        registryUrl: () => REGISTRY_URL,
+        customAgents: () => [],
+        autoUpdate: () => false,
+        toIconUri: (p) => p,
+        fetch: net().fn,
+      });
+      await svc.viewShown();
+      await vi.waitFor(() => expect(existsSync(join(storageDir, "icons/claude-code.svg"))).toBe(false));
+      expect(existsSync(join(storageDir, "registry-cache.json"))).toBe(false);
+      expect(existsSync(join(storageDir, "icons/codex-0123456789ab.svg"))).toBe(true);
+      expect(existsSync(join(storageDir, "icons/index.json"))).toBe(true);
       await svc.dispose();
     } finally {
       rmSync(root, { recursive: true, force: true });

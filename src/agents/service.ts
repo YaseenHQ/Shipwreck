@@ -6,9 +6,11 @@
  *   pickerOpened()   the agent picker or catalog opened: registry check when
  *                    older than 10 min, icons for the agents shown, and (with
  *                    `shipwreck.agents.autoUpdate`) staged background updates
- *   viewShown()      the chat view became visible: registry check when older than 12 h
+ *   viewShown()      the chat view became visible: registry check when older than 12 h,
+ *                    and (once) removal of the 0.1.x catalog cache and icons
  *   refreshRegistry() the refresh command or a registry URL change
  */
+import * as fsp from "node:fs/promises";
 import * as path from "node:path";
 import type { Event, LaunchSpec } from "../protocol";
 import type { CustomAgentConfig } from "../types";
@@ -42,6 +44,19 @@ export interface AgentServiceOptions {
   fetch?: typeof fetch;
 }
 
+/**
+ * 0.1.x kept the catalog in `registry-cache.json` and icons as `icons/<id>.svg`.
+ * 0.2.0 names icons `<id>-<hash>.svg`, so an icon without the hash is an old one.
+ */
+async function dropLegacyCaches(storageDir: string): Promise<void> {
+  const icons = path.join(storageDir, "icons");
+  const old = await fsp.readdir(icons).catch(() => [] as string[]);
+  await Promise.all([
+    fsp.rm(path.join(storageDir, "registry-cache.json"), { force: true }),
+    ...old.filter((f) => /\.svg$/i.test(f) && !/-[0-9a-f]{12}\.svg$/i.test(f)).map((f) => fsp.rm(path.join(icons, f), { force: true })),
+  ]).catch(() => undefined);
+}
+
 export class AgentService {
   readonly registry: RegistryStore;
   readonly icons: IconStore;
@@ -50,6 +65,7 @@ export class AgentService {
   readonly profiles: ProfileCache;
   readonly onDidChange: Event<void>;
   private readonly abort = new AbortController();
+  private legacyCleanup: Promise<void> | undefined;
 
   constructor(private readonly o: AgentServiceOptions) {
     const signal = this.abort.signal;
@@ -86,6 +102,7 @@ export class AgentService {
   }
 
   viewShown(): Promise<void> {
+    this.legacyCleanup ??= dropLegacyCaches(this.o.storageDir);
     return this.registry.revalidate("view");
   }
 
