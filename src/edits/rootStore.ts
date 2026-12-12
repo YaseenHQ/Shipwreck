@@ -45,7 +45,10 @@ export class RootStore {
   readonly dir: string;
   readonly gitDir: string;
   readonly objects: LooseObjects;
+  /** Change only through `put` and `drop`, which keep `folderFiles` in step. */
   readonly baseline = new Map<string, FileState>();
+  /** Baseline files per folder below the root, so a reported path can be told to have been a folder. */
+  private readonly folderFiles = new Map<string, number>();
   readonly dirty = new DirtySet();
   /** Blob ids present in the user's repository index, so already stored there. */
   private indexIds = new Set<string>();
@@ -201,7 +204,8 @@ export class RootStore {
     }
     for (const [k, now] of next) if (!this.baseline.has(k)) onBefore(k, now.abs, null);
     this.baseline.clear();
-    for (const [k, v] of next) this.baseline.set(k, v);
+    this.folderFiles.clear();
+    for (const [k, v] of next) this.put(k, v);
     this.lastScanMs = Date.now() - started;
     this.lastScanHashed = hashed;
     await this.saveStatCache(started).catch(() => undefined);
@@ -239,13 +243,13 @@ export class RootStore {
         if (!f.state) {
           if (prev) {
             onBefore(f.k, f.abs, prev.id);
-            this.baseline.delete(f.k);
+            this.drop(f.k);
           }
           continue;
         }
         if (!prev && ignored.has(f.k)) continue;
         if (prev?.id !== f.state.id) onBefore(f.k, f.abs, prev?.id ?? null);
-        this.baseline.set(f.k, f.state);
+        this.put(f.k, f.state);
       }
       return new Set(fresh.map((f) => f.k));
     });
@@ -266,16 +270,16 @@ export class RootStore {
         const k = pathKey(abs);
         const st = await fsp.lstat(abs).catch(() => undefined);
         if (st?.isDirectory()) {
-          folders.add(k);
+          if (this.holdsFiles(k)) folders.add(k);
           present.push(abs);
           return;
         }
-        // Gone and never a baseline file: possibly a folder.
-        if (!st && !this.baseline.has(k)) folders.add(k);
+        // Gone, and a folder of baseline files.
+        if (!st && !this.baseline.has(k) && this.holdsFiles(k)) folders.add(k);
         out.set(k, { abs, k, st });
       }),
     );
-    if (!folders.size) return [...out.values()];
+    if (!folders.size && !present.length) return [...out.values()];
     const added: string[] = [];
     const add = (abs: string) => {
       const k = pathKey(abs);
@@ -284,15 +288,11 @@ export class RootStore {
         added.push(k);
       }
     };
-    for (const [k, s] of this.baseline) {
-      for (let d = path.dirname(k); d.length >= this.key.length && d !== path.dirname(d); d = path.dirname(d)) {
-        if (folders.has(d)) {
-          add(s.abs);
-          break;
-        }
-      }
+    if (folders.size) {
+      const prefixes = [...folders].map((f) => (f.endsWith(path.sep) ? f : f + path.sep));
+      for (const [k, s] of this.baseline) if (prefixes.some((p) => k.startsWith(p))) add(s.abs);
     }
-    for (const rel of await this.listFiles(present)) add(path.join(this.root, rel));
+    if (present.length) for (const rel of await this.listFiles(present)) add(path.join(this.root, rel));
     if (out.size > DIRTY_LIMIT) return "rescan";
     await Promise.all(
       added.map(async (k) => {
@@ -333,12 +333,34 @@ export class RootStore {
     const k = pathKey(abs);
     const prev = this.baseline.get(k);
     if ((prev?.id ?? null) === (state?.id ?? null)) {
-      if (state) this.baseline.set(k, state);
+      if (state) this.put(k, state);
       return;
     }
     onBefore(k, abs, prev?.id ?? null);
-    if (state) this.baseline.set(k, state);
-    else this.baseline.delete(k);
+    if (state) this.put(k, state);
+    else this.drop(k);
+  }
+
+  private put(k: string, state: FileState): void {
+    if (!this.baseline.has(k)) this.countFolders(k, 1);
+    this.baseline.set(k, state);
+  }
+
+  private drop(k: string): void {
+    if (this.baseline.delete(k)) this.countFolders(k, -1);
+  }
+
+  private countFolders(k: string, by: 1 | -1): void {
+    for (let d = path.dirname(k); d.length > this.key.length && d !== path.dirname(d); d = path.dirname(d)) {
+      const n = (this.folderFiles.get(d) ?? 0) + by;
+      if (n > 0) this.folderFiles.set(d, n);
+      else this.folderFiles.delete(d);
+    }
+  }
+
+  /** Whether the baseline has files under this folder key. */
+  private holdsFiles(k: string): boolean {
+    return k === this.key || this.folderFiles.has(k);
   }
 
   /** Reads, hashes and stores a file; null when it is missing or not a regular file. */
