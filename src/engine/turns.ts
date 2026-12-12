@@ -114,6 +114,8 @@ export class TurnRunner {
   /** Local sends between "accepted" and the agent's answer. */
   private inflight = 0;
   private turn: { sessionId: string; fence: Promise<Fence | undefined> } | undefined;
+  /** The agent went idle while a send was still unanswered: the turn closes once the last send settles. */
+  private finishPending = false;
   private cancelTimer: Disposable | undefined;
   private readonly failed = new Map<EntryKey, Submission & { lost: boolean }>();
   private readonly live = new Set<Submission>();
@@ -139,7 +141,9 @@ export class TurnRunner {
     this.unresponsive = false;
     this.cancelTimer?.dispose();
     this.cancelTimer = undefined;
-    this.turn = undefined;
+    // A turn cut short (detach, agent exit) still publishes the changes it made.
+    this.finishPending = false;
+    if (this.turn) void this.finishTurn();
     for (const s of this.live) s.abort.abort();
     this.d.changed();
   }
@@ -169,6 +173,7 @@ export class TurnRunner {
     this.outcome = e.stopReason === "error" || e.error ? "failed" : "done";
     this.d.changed();
     if (this.inflight === 0) void this.finishTurn().then(() => this.drain());
+    else this.finishPending = true;
   }
 
   /* ---------- sending ---------- */
@@ -246,8 +251,18 @@ export class TurnRunner {
       return { status: "sent", key, warnings: built.warnings };
     } finally {
       this.inflight--;
+      this.afterSend(true);
       this.d.changed();
     }
+  }
+
+  /** A send settled: close the turn if the agent went idle meanwhile (or `ok` is false: the send never started one). */
+  private afterSend(ok: boolean): void {
+    if (this.state !== "idle" || this.inflight > 0) return;
+    if (this.finishPending) {
+      this.finishPending = false;
+      void this.finishTurn().then(() => this.drain());
+    } else if (!ok) void this.finishTurn();
   }
 
   private reject(reason: string, itemId?: string): SendResult {
@@ -289,8 +304,7 @@ export class TurnRunner {
       this.live.delete(sub);
       this.d.publish(this.d.transcript.settleEcho());
       this.inflight--;
-      // A send that never started a turn closes the change fence it opened.
-      if (!ok && this.state === "idle" && this.inflight === 0) void this.finishTurn();
+      this.afterSend(ok);
       this.d.changed();
     }
   }

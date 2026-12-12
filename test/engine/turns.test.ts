@@ -84,6 +84,36 @@ describe("sending", () => {
     expect(byKey(t.entries(), "changes:turn1")).toMatchObject({ kind: "changes", files: changes.files });
   });
 
+  it("closes the turn and drains the queue when idle arrives before the prompt's answer", async () => {
+    const changes = new FakeChanges();
+    const client = new FakeClient();
+    client.autoInsert = undefined;
+    const t = await harness({ changes }, client);
+    await t.reg.send("T", { text: "one" });
+    await settle();
+    t.state("running");
+    expect(await t.reg.send("T", { text: "two" })).toMatchObject({ status: "queued" });
+    t.state("idle", { stopReason: "end_turn" });
+    client.prompts[0].answer.resolve({ messageId: "agent-1" });
+    await settle();
+    expect(changes.calls).toContain("finish turn1");
+    expect(client.prompts).toHaveLength(2);
+    expect(t.reg.get("T")!.queue.items).toHaveLength(0);
+  });
+
+  it("still records a turn's changes when the agent exits mid-turn", async () => {
+    const changes = new FakeChanges();
+    changes.files = [{ path: "/w/a.ts", operation: "modify", add: 1, del: 0, attribution: "session" }];
+    const t = await harness({ changes });
+    await t.reg.send("T", { text: "fix it" });
+    await settle();
+    t.state("running");
+    t.client.exit();
+    await settle();
+    expect(changes.calls).toEqual(["begin " + t.sessionId, "fenced", "finish turn1"]);
+    expect(byKey(t.entries(), "changes:turn1")).toMatchObject({ kind: "changes", files: changes.files });
+  });
+
   it("reuses the idempotency key on retry, and never resends a lost prompt by itself", async () => {
     const client = new FakeClient();
     client.autoInsert = undefined;
