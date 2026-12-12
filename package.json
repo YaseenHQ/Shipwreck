@@ -737,7 +737,7 @@
     "build:dev": "node esbuild.js",
     "watch": "node esbuild.js --watch",
     "typecheck": "tsc --noEmit",
-    "lint": "tsc --noEmit",
+    "lint": "tsc --noEmit && eslint .",
     "test": "vitest run && node scripts/legacy-tests.js",
     "bench": "node scripts/bench.js",
     "package": "node esbuild.js --production && vsce package --no-dependencies"
@@ -747,6 +747,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@phosphor-icons/react": "2.1.10",
     "@types/diff": "^7.0.2",
     "@types/marked": "^6.0.0",
@@ -764,6 +765,7 @@
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.1.1",
     "fast-check": "^4.11.0",
+    "globals": "^17.15.0",
     "happy-dom": "^21.0.4",
     "highlight.js": "^11.10.0",
     "marked": "^15.0.0",
