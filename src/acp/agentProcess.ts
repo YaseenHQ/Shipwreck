@@ -35,6 +35,12 @@ export interface SpawnOptions {
    * when the parent is gone (`native/watchdog/agentWatchdog.cjs`).
    */
   watchdog?: string;
+  /**
+   * Windows: run this whole command line as `%ComSpec% /d /s /c "<line>"`,
+   * passed on verbatim (no per-argument quoting, which cmd.exe does not
+   * undo); `command` must be ComSpec and `args` empty. Use `shellProcess`.
+   */
+  cmdLine?: string;
 }
 
 export interface ProcessExit {
@@ -111,6 +117,19 @@ function quoteCmdArg(arg: string): string {
 
 const isNode = (command: string) => /^node(\.exe)?$/i.test(path.basename(command));
 
+/**
+ * A whole command line run by the system shell: `/bin/sh -c`, or on
+ * Windows `%ComSpec% /d /s /c` with the line passed verbatim. cmd.exe looks
+ * in the working directory before PATH; NoDefaultCurrentDirectoryInExePath
+ * turns that off, for the line and everything it starts, so a workspace
+ * `git.cmd` cannot stand in for git.
+ */
+export function shellProcess(line: string, o: Omit<SpawnOptions, "cmdLine" | "watchdog"> = {}): AgentProcess {
+  if (process.platform !== "win32") return new AgentProcess("/bin/sh", ["-c", line], o);
+  const env = { ...o.env, NoDefaultCurrentDirectoryInExePath: "1" };
+  return new AgentProcess(process.env.ComSpec || path.join(process.env.SystemRoot ?? "C:\\Windows", "System32", "cmd.exe"), [], { ...o, env, cmdLine: line });
+}
+
 /* ---------------- the process ---------------- */
 
 export class AgentProcess {
@@ -134,8 +153,20 @@ export class AgentProcess {
     if (o.watchdog && isNode(resolved) && fs.existsSync(o.watchdog)) argv = ["--require", o.watchdog, ...argv];
     const stdio: ("pipe" | "ignore")[] = [o.stdin ?? "pipe", "pipe", "pipe"];
     let verbatim = false;
+    let argv0: string | undefined;
     this.contained = false;
-    if (process.platform === "win32" && launcher) {
+    if (process.platform === "win32" && o.cmdLine !== undefined) {
+      // argv[0] is quoted by hand: verbatim arguments leave it as given.
+      verbatim = true;
+      if (launcher) {
+        file = launcher;
+        argv = ["--cmdline", o.cmdLine];
+        this.contained = true;
+      } else {
+        argv = ["/d", "/s", "/c", `"${o.cmdLine}"`];
+      }
+      argv0 = `"${file}"`;
+    } else if (process.platform === "win32" && launcher) {
       // The launcher runs `.cmd`/`.bat` targets through ComSpec inside the job.
       argv = [file, ...argv];
       file = launcher;
@@ -147,6 +178,7 @@ export class AgentProcess {
       verbatim = true;
     }
     this.child = spawn(file, argv, {
+      argv0,
       cwd: o.cwd,
       env,
       stdio,

@@ -1,9 +1,11 @@
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import type { AgentCaps, AgentExit, ClientHandlers, Disposable, DomainEvent } from "../../src/protocol";
 import { AgentPool, type PooledClient, type PoolEvent } from "../../src/acp/agentPool";
 import { createAgentLauncher } from "../../src/acp/launcher";
+import { ClientTerminals } from "../../src/acp/terminals/clientTerminals";
 import { FakeClock } from "../helpers/fakeClock";
 import { allowAll, fakeLaunch, record } from "../fakes/launchFake";
 
@@ -226,5 +228,26 @@ describe("shutdown and terminals (L2, L4)", () => {
     await client.shutdown({ graceMs: 300 });
     expect(Date.now() - t0).toBeLessThan(1600);
     expect(await exit).toMatchObject({ requested: true });
+  });
+
+  it.each(launcherExe ? [launcherExe, null] : [null])("runs a whole command line through the shell with its quotes intact, never from the working directory (launcher %s)", async (launcher) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ship wreck-"));
+    // Some hosts already set it; the terminal must not depend on that.
+    const inherited = process.env.NoDefaultCurrentDirectoryInExePath;
+    delete process.env.NoDefaultCurrentDirectoryInExePath;
+    try {
+      const script = path.join(dir, "argv.cjs");
+      fs.writeFileSync(script, "process.stdout.write(JSON.stringify(process.argv.slice(2)))");
+      // cmd.exe would run this before the node on PATH.
+      fs.writeFileSync(path.join(dir, "node.cmd"), "@echo hijacked\r\n");
+      const terms = new ClientTerminals({ emit: () => undefined, launcher });
+      const { terminalId } = terms.create({ sessionId: "s", command: `node "${script}" -m "fix bug"` }, dir);
+      expect(await terms.waitForExit(terminalId)).toMatchObject({ exitCode: 0 });
+      expect(JSON.parse(terms.output(terminalId).output)).toEqual(["-m", "fix bug"]);
+      await terms.dispose();
+    } finally {
+      if (inherited !== undefined) process.env.NoDefaultCurrentDirectoryInExePath = inherited;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

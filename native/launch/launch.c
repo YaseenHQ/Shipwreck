@@ -3,6 +3,7 @@
  * process tree when this launcher ends, however it ends.
  *
  *   shipwreck-launch.exe <absolute command> [args...]
+ *   shipwreck-launch.exe --cmdline <command line>
  *
  * - The job has JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE and no breakaway flags,
  *   so no descendant can leave it.
@@ -11,6 +12,10 @@
  * - stdin, stdout and stderr are passed through; the working directory and
  *   environment are the launcher's own.
  * - A .cmd or .bat target runs as `%ComSpec% /d /s /c "..."` inside the job.
+ * - --cmdline runs the rest of the launcher's own command line, exactly as
+ *   written, as `%ComSpec% /d /s /c "<rest>"`. Requoting it argument by
+ *   argument would leave CommandLineToArgvW escapes (\") that cmd.exe passes
+ *   on to the program.
  * - The launcher exits with the child's exit code. When it exits, or is
  *   killed, or its parent dies and takes it down, the job handle closes and
  *   the kernel terminates everything left in the job.
@@ -76,6 +81,19 @@ static wchar_t *append_arg(wchar_t *out, const wchar_t *arg, int for_cmd) {
   return out;
 }
 
+/* Skip argv[0] as CommandLineToArgvW reads it (quoted, or up to whitespace) and the blanks after it. */
+static const wchar_t *skip_first(const wchar_t *p) {
+  if (*p == L'"') {
+    p++;
+    while (*p && *p != L'"') p++;
+    if (*p) p++;
+  } else {
+    while (*p && *p != L' ' && *p != L'\t') p++;
+  }
+  while (*p == L' ' || *p == L'\t') p++;
+  return p;
+}
+
 static int fail(const wchar_t *what, const wchar_t *target, int code) {
   fwprintf(stderr, L"shipwreck-launch: %ls %ls (error %lu)\n", what, target, GetLastError());
   return code;
@@ -87,7 +105,22 @@ int wmain(int argc, wchar_t **argv) {
     return 2;
   }
   const wchar_t *target = argv[1];
-  int via_cmd = ends_with_ci(target, L".cmd") || ends_with_ci(target, L".bat");
+  /* The tail after "--cmdline ", verbatim; argv[1] is that switch only when it comes first. */
+  const wchar_t *raw = NULL;
+  if (wcscmp(target, L"--cmdline") == 0) {
+    raw = skip_first(GetCommandLineW());
+    if (wcsncmp(raw, L"--cmdline", 9) != 0 || (raw[9] != L' ' && raw[9] != L'\t')) {
+      fwprintf(stderr, L"usage: shipwreck-launch --cmdline <command line>\n");
+      return 2;
+    }
+    raw = skip_first(raw);
+    if (!*raw) {
+      fwprintf(stderr, L"usage: shipwreck-launch --cmdline <command line>\n");
+      return 2;
+    }
+    target = raw;
+  }
+  int via_cmd = raw || ends_with_ci(target, L".cmd") || ends_with_ci(target, L".bat");
 
   wchar_t comspec[MAX_PATH];
   if (via_cmd) {
@@ -100,7 +133,9 @@ int wmain(int argc, wchar_t **argv) {
   }
 
   size_t cap = 64 + (via_cmd ? wcslen(comspec) : 0);
-  for (int i = 1; i < argc; i++) cap += quoted_max(argv[i]) + 1;
+  if (raw) cap += wcslen(raw);
+  else
+    for (int i = 1; i < argc; i++) cap += quoted_max(argv[i]) + 1;
   wchar_t *line = (wchar_t *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, cap * sizeof(wchar_t));
   if (!line) return fail(L"out of memory starting", target, 126);
 
@@ -112,9 +147,15 @@ int wmain(int argc, wchar_t **argv) {
     wmemcpy(out, switches, wcslen(switches));
     out += wcslen(switches);
   }
-  for (int i = 1; i < argc; i++) {
-    if (i > 1) *out++ = L' ';
-    out = append_arg(out, argv[i], via_cmd);
+  if (raw) {
+    size_t n = wcslen(raw);
+    wmemcpy(out, raw, n);
+    out += n;
+  } else {
+    for (int i = 1; i < argc; i++) {
+      if (i > 1) *out++ = L' ';
+      out = append_arg(out, argv[i], via_cmd);
+    }
   }
   if (via_cmd) *out++ = L'"';
   *out = 0;

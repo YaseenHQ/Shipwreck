@@ -14,7 +14,7 @@
 import * as path from "path";
 import { randomUUID } from "crypto";
 import type { DomainEvent } from "../../protocol";
-import { AgentProcess, findOnPath, type ProcessExit } from "../agentProcess";
+import { AgentProcess, findOnPath, shellProcess, type ProcessExit } from "../agentProcess";
 import { TerminalDecoder } from "../decode";
 import { ByteRing } from "./ring";
 
@@ -59,20 +59,12 @@ export class ClientTerminals {
     const env = Object.fromEntries((p.env ?? []).map((e) => [e.name, e.value]));
     const base = sessionCwd ?? process.cwd();
     const cwd = p.cwd ? path.resolve(base, p.cwd) : base;
-    let command = p.command;
-    let args = p.args ?? [];
-    // A whole command line in `command` (no args, not on PATH) runs through the shell.
-    const first = command.trim().split(/\s+/)[0] ?? "";
-    if (!args.length && /\s/.test(command.trim()) && !/[\\/]/.test(first) && findOnPath(first, { ...process.env, ...env })) {
-      if (process.platform === "win32") {
-        args = ["/d", "/s", "/c", command];
-        command = process.env.ComSpec || "cmd.exe";
-      } else {
-        args = ["-c", command];
-        command = "/bin/sh";
-      }
-    }
-    const proc = new AgentProcess(command, args, { cwd, env, stdin: "ignore", launcher: this.o.launcher });
+    const args = p.args ?? [];
+    const spawn = { cwd, env, stdin: "ignore" as const, launcher: this.o.launcher };
+    // A whole command line in `command` (no args, starting with a program on PATH) runs through the shell.
+    const first = p.command.trim().split(/\s+/)[0] ?? "";
+    const shell = !args.length && /\s/.test(p.command.trim()) && !/[\\/]/.test(first) && !!findOnPath(first, { ...process.env, ...env });
+    const proc = shell ? shellProcess(p.command, spawn) : new AgentProcess(p.command, args, spawn);
     const t: Term = { id, sessionId: p.sessionId, proc, ring: new ByteRing(Math.max(0, p.outputByteLimit ?? DEFAULT_OUTPUT_LIMIT)) };
     this.terms.set(id, t);
     this.setRunning(+1);
