@@ -82,7 +82,10 @@ const writeMeta = (name) => ({
 async function main() {
   const production = process.argv.includes("--production");
   const watch = process.argv.includes("--watch");
-  copyAssets(path.join(__dirname, "dist"));
+  const dist = path.join(__dirname, "dist");
+  copyAssets(dist);
+  // Chunk names carry a content hash: drop the previous build's, or they ship too.
+  for (const f of fs.readdirSync(dist)) if (/^webview-.*\.webview\.js(\.map)?$/.test(f)) fs.rmSync(path.join(dist, f));
   const contexts = await Promise.all(
     Object.entries(configs({ production })).map(([name, c]) =>
       esbuild.context({ ...c, metafile: true, plugins: [...(c.plugins ?? []), writeMeta(name)] }),
