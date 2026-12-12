@@ -386,6 +386,7 @@ export class RootStore {
   /** Blob ids this store wrote that only the baseline references (kept reachable by maintenance). */
   storedBaselineIds(): string[] {
     const ids: string[] = [];
+    this.objects.refreshPacks();
     for (const s of this.baseline.values()) if (!this.indexIds.has(s.id) && this.objects.has(s.id)) ids.push(s.id);
     return ids;
   }

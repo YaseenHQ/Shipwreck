@@ -566,6 +566,7 @@ export class EditTracker implements ChangeTrackerPort {
     }
     for (const [root, ids] of byRoot) {
       const store = this.storeByRoot(root)!;
+      store.objects.refreshPacks();
       const tree = await store.objects.writeTree(ids.filter((id) => store.objects.has(id)));
       const file = this.refFile(root, threadId, rec.turnId);
       await fsp.mkdir(path.dirname(file), { recursive: true });

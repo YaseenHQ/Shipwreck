@@ -145,20 +145,29 @@ export class LooseObjects {
   private readonly pending = new Map<string, Uint8Array>();
   private writing?: Promise<void>;
   private readonly dirs = new Set<string>();
+  private readonly packs: PackIndexes;
 
-  constructor(readonly dir: string) {}
+  constructor(readonly dir: string) {
+    this.packs = new PackIndexes(path.join(dir, "pack"));
+  }
 
   private file(oid: string): string {
     return path.join(this.dir, oid.slice(0, 2), oid.slice(2));
   }
 
+  /** Whether this directory holds the object, loose or packed (maintenance packs them); alternates do not count. */
   has(oid: string): boolean {
     if (this.known.has(oid) || this.pending.has(oid)) return true;
-    if (fs.existsSync(this.file(oid))) {
+    if (fs.existsSync(this.file(oid)) || this.packs.has(oid)) {
       this.known.add(oid);
       return true;
     }
     return false;
+  }
+
+  /** Rereads the pack list now; before answers that decide what is kept (it may otherwise be a second old). */
+  refreshPacks(): void {
+    this.packs.reload(true);
   }
 
   /** Stores a blob (written in the background; `flush` waits for it); returns its id. */
@@ -232,6 +241,71 @@ export class LooseObjects {
     const nul = raw.indexOf(0);
     if (nul < 0 || !raw.subarray(0, nul).toString("latin1").startsWith("blob ")) return undefined;
     return raw.subarray(nul + 1);
+  }
+}
+
+/**
+ * Membership in an object directory's packs, read from the `.idx` files
+ * (version 2, SHA-1). The list is reloaded when the pack folder changes,
+ * checked at most once a second unless the caller needs a fresh answer.
+ */
+class PackIndexes {
+  private stamp = -1;
+  private checkedAt = 0;
+  private indexes: { fanout: Buffer; ids: Buffer }[] = [];
+
+  constructor(private readonly dir: string) {}
+
+  has(oid: string): boolean {
+    this.reload(false);
+    if (!this.indexes.length || !/^[0-9a-f]{40}$/.test(oid)) return false;
+    const want = Buffer.from(oid, "hex");
+    for (const { fanout, ids } of this.indexes) {
+      let lo = want[0] ? fanout.readUInt32BE((want[0] - 1) * 4) : 0;
+      let hi = fanout.readUInt32BE(want[0] * 4);
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        const c = ids.compare(want, 0, 20, mid * 20, mid * 20 + 20);
+        if (c === 0) return true;
+        if (c < 0) lo = mid + 1;
+        else hi = mid;
+      }
+    }
+    return false;
+  }
+
+  reload(fresh: boolean): void {
+    const now = Date.now();
+    if (!fresh && now - this.checkedAt < 1_000) return;
+    this.checkedAt = now;
+    let mtime: number;
+    try {
+      mtime = fs.statSync(this.dir).mtimeMs;
+    } catch {
+      mtime = 0;
+    }
+    if (mtime === this.stamp) return;
+    this.stamp = mtime;
+    this.indexes = [];
+    let names: string[] = [];
+    try {
+      names = fs.readdirSync(this.dir).filter((n) => n.endsWith(".idx"));
+    } catch {
+      return;
+    }
+    for (const n of names) {
+      try {
+        const raw = fs.readFileSync(path.join(this.dir, n));
+        // Magic "\377tOc", version 2, 256 cumulative counts, then the sorted ids.
+        if (raw.length < 8 + 1024 || raw.readUInt32BE(0) !== 0xff744f63 || raw.readUInt32BE(4) !== 2) continue;
+        const fanout = raw.subarray(8, 8 + 1024);
+        const count = fanout.readUInt32BE(255 * 4);
+        if (raw.length < 8 + 1024 + count * 20) continue;
+        this.indexes.push({ fanout, ids: raw.subarray(8 + 1024, 8 + 1024 + count * 20) });
+      } catch {
+        /* being written or removed by a concurrent gc */
+      }
+    }
   }
 }
 
