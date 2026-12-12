@@ -10,6 +10,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 - An agent with nothing to do stops after 10 idle minutes, or after 2 when none of its chats is on screen. Change this with `shipwreck.agents.idleShutdownMinutes`; `0` keeps agents running until you close the window. An agent that is working, waiting for you, or running a command is never stopped.
 - Closing the window stops every agent within about a second. On Windows each agent and everything it starts runs in one job, so no agent processes are left behind, even if VS Code crashes.
 - **Stop All Agents** stops them by hand.
+- The code that talks to agents loads when the first agent starts, so loading Shipwreck when VS Code starts takes about a third as long.
 
 **Several chats at once**
 

@@ -8,7 +8,6 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as vscode from "vscode";
-import { createAgentLauncher } from "../acp/launcher";
 import { AgentPool, type PooledClient } from "../acp/agentPool";
 import { readTextFile, writeTextFile } from "../acp/clientFs";
 import { AgentService } from "../agents/service";
@@ -21,7 +20,7 @@ import type { AutoApprove } from "../engine/policy";
 import { IdeServices } from "../ide/services";
 import { formatNoteBatch } from "../ide/notes";
 import { TodoCodeLens } from "../editorIntegration";
-import type { AgentClient, Clock, FixRequest, LaunchSpec, McpServerSpec, TraceLevel } from "../protocol";
+import type { AgentClient, AgentLauncher, Clock, FixRequest, LaunchSpec, McpServerSpec, TraceLevel } from "../protocol";
 import { JournalThreadStore } from "../threads/journalStore";
 import type { AgentDescriptor, CustomAgentConfig } from "../types";
 import { HostController } from "./controller";
@@ -102,12 +101,26 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
     },
   });
 
-  const launcher = createAgentLauncher({
-    clientInfo: { name: "shipwreck", title: "Shipwreck", version },
-    profiles: agents.profiles,
-    fs: { readTextFile, writeTextFile },
-    watchdog: path.join(__dirname, "agentWatchdog.cjs"),
-  });
+  // The ACP layer is a separate file (dist/acp.js): activation never loads the SDK.
+  let acp: Promise<AgentLauncher> | undefined;
+  const launcher: AgentLauncher = {
+    launch: async (...args) => {
+      acp ??= import("../acp/launcher.js").then((m) =>
+        m.createAgentLauncher({
+          clientInfo: { name: "shipwreck", title: "Shipwreck", version },
+          profiles: agents.profiles,
+          fs: { readTextFile, writeTextFile },
+          watchdog: path.join(__dirname, "agentWatchdog.cjs"),
+        }),
+      );
+      // A failed load is retried on the next start rather than remembered.
+      const loading = acp;
+      return (await loading.catch((e: unknown) => {
+        if (acp === loading) acp = undefined;
+        throw e;
+      })).launch(...args);
+    },
+  };
 
   // Both are assigned below; the pool's callbacks only run after that.
   // eslint-disable-next-line prefer-const

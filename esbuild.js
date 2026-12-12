@@ -20,6 +20,19 @@ function configs({ production }) {
       bundle: true,
       outfile: "dist/extension.js",
       external: ["vscode"],
+      plugins: [acpChunk],
+      format: "cjs",
+      platform: "node",
+      target: "node20",
+      sourcemap: production ? "external" : "linked",
+      minify: production,
+      logLevel: "info",
+    },
+    // The ACP layer (the SDK and both schema versions): loaded when the first agent starts.
+    acp: {
+      entryPoints: ["src/acp/launcher.ts"],
+      bundle: true,
+      outfile: "dist/acp.js",
       format: "cjs",
       platform: "node",
       target: "node20",
@@ -55,6 +68,20 @@ function configs({ production }) {
     },
   };
 }
+
+/**
+ * `await import("../acp/launcher.js")` in the host stays a real import of
+ * dist/acp.js, so activation does not load the ACP SDK. Static imports of the
+ * launcher (tests) are untouched.
+ */
+const acpChunk = {
+  name: "shipwreck-acp-chunk",
+  setup(build) {
+    build.onResolve({ filter: /^\.\.\/acp\/launcher(\.js)?$/ }, (args) =>
+      args.kind === "dynamic-import" ? { path: "./acp.js", external: true } : undefined,
+    );
+  },
+};
 
 /**
  * Files that ship next to dist/extension.js as they are: the watchdog that

@@ -6,7 +6,8 @@
  *   node scripts/check-size.js --strict   exit 1 when over budget
  *
  * The webview entry is measured alone: its lazy chunks load on first use.
- * Still warn-only: the host carries both ACP schema versions (about 500 KB).
+ * dist/acp.js (the ACP SDK and both schema versions) loads when the first
+ * agent starts, so it is kept out of dist/extension.js, which loads at activation.
  */
 "use strict";
 const fs = require("fs");
@@ -14,6 +15,7 @@ const path = require("path");
 
 const BUDGET_KB = {
   "dist/extension.js": 350,
+  "dist/acp.js": 300,
   "dist/main.webview.js": 450,
 };
 
