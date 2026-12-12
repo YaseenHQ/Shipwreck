@@ -3,10 +3,14 @@ import { describe, expect, it } from "vitest";
 import { TerminalDecoder } from "../../src/acp/decode";
 import { ByteRing } from "../../src/acp/terminals/ring";
 
+/** A clipboard write longer than the decoder holds back (real payloads often are). */
+const longClipboard = `\u001b]52;c;${"c2VjcmV0".repeat(700)}`;
+
 /** Terminal-like text: any Unicode plus the escape sequences the sanitizer handles. */
 const piece = fc.oneof(
   fc.string({ unit: "grapheme", maxLength: 12 }),
   fc.constantFrom("\u001b[31m", "\u001b[0m", "\u001b[6n", "\u001b]52;c;c2VjcmV0\u0007", "\u001b]0;title\u0007", "\u001bP$qm\u001b\\", "\u001b[?25h", "\r\n", "✓", "😀"),
+  fc.constantFrom(`${longClipboard}\u0007`, `${longClipboard}\u001b\\`, `\u001b]0;${"t".repeat(5000)}\u0007`),
 );
 const terminalText = fc.array(piece, { maxLength: 30 }).map((p) => p.join(""));
 
@@ -31,9 +35,18 @@ describe("terminal decoding", () => {
         const d = new TerminalDecoder();
         const streamed = split(bytes, cuts).map((p) => d.chunk(Buffer.from(p).toString("base64"))).join("") + d.flush();
         expect(streamed).toBe(whole);
+        expect(streamed).not.toContain("\u001b]52");
       }),
       { numRuns: 300 },
     );
+  });
+
+  it("drops a clipboard write longer than the hold-back limit that arrives in 1 KB chunks", () => {
+    const bytes = Buffer.from(`before ${longClipboard}\u0007after`, "utf8");
+    const d = new TerminalDecoder();
+    let out = "";
+    for (let i = 0; i < bytes.length; i += 1024) out += d.bytes(bytes.subarray(i, i + 1024));
+    expect(out + d.flush()).toBe("before after");
   });
 
   it("keeps colours and drops clipboard writes and terminal queries", () => {
