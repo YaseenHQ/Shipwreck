@@ -169,7 +169,9 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   };
 
   /* ---- views ---- */
-  const iconUri = (p: string) => vscode.Uri.file(p).with({ scheme: "vscode-resource" }).toString();
+  // Webview URIs depend only on the window, so the first webview's mapping serves every view.
+  let toWebview: ((u: vscode.Uri) => string) | undefined;
+  const iconUri = (p: string) => toWebview?.(vscode.Uri.file(p)) ?? "";
   const editor = new EditorBridge(
     ide,
     (slice) => controller.state.set("editor", slice),
@@ -296,6 +298,11 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
     controller,
     extensionUri: context.extensionUri,
     iconsDir: vscode.Uri.file(path.join(storage, "icons")),
+    webviewCreated: (webview) => {
+      if (toWebview) return;
+      toWebview = (u) => webview.asWebviewUri(u).toString();
+      agents.customAgentsChanged(); // rebuild descriptors with icon URIs
+    },
     visibilityChanged: () => {
       const any = controller.hub.anyVisible();
       editor.setActive(any);

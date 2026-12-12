@@ -15,11 +15,9 @@ export interface AgentDescriptor {
   version?: string;
   /** Icon URL (registry CDN) or absolute file path. */
   icon?: string;
-  /** Sanitized icon as a data URI (data:image/svg+xml;base64,…). */
-  iconSvg?: string;
-  /** Webview URI of the stored icon file; replaces iconSvg in the 0.2.0 view contract. */
+  /** Webview URI of the stored icon file. */
   iconUri?: string;
-  /** True when iconSvg only uses currentColor/none/absent colors — safe to mask. */
+  /** True when the icon only uses currentColor/none/absent colors — safe to mask. */
   iconMono?: boolean;
   source: "registry" | "custom";
   installed: boolean;

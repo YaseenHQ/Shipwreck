@@ -12,7 +12,8 @@ export function AgentLogo({
   className?: string;
 }): React.JSX.Element {
   const cls = `agent-logo${className ? ` ${className}` : ""}`;
-  if (agent.iconSvg && agent.iconMono) {
+  const src = agent.iconUri;
+  if (src && agent.iconMono) {
     // Mask: the glyph picks up currentColor so it follows the theme.
     return (
       <span
@@ -21,16 +22,16 @@ export function AgentLogo({
           width: size,
           height: size,
           backgroundColor: "currentColor",
-          maskImage: `url(${agent.iconSvg})`,
-          WebkitMaskImage: `url(${agent.iconSvg})`,
+          maskImage: `url(${src})`,
+          WebkitMaskImage: `url(${src})`,
         }}
       />
     );
   }
-  if (agent.iconSvg) {
+  if (src) {
     return (
       <img
-        src={agent.iconSvg}
+        src={src}
         width={size}
         height={size}
         alt=""

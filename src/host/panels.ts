@@ -18,6 +18,8 @@ export interface PanelDeps {
   iconsDir: vscode.Uri;
   /** A view became visible or hidden. */
   visibilityChanged(): void;
+  /** A webview was created; its `asWebviewUri` serves files to every view. */
+  webviewCreated(webview: vscode.Webview): void;
 }
 
 function options(d: PanelDeps): vscode.WebviewOptions {
@@ -36,6 +38,7 @@ function connect(
 ): { viewId: string; subs: vscode.Disposable[] } {
   const viewId = d.controller.attach({ post: (m) => webview.postMessage(m) }, kind, { threadId: o.threadId, visible: o.visible });
   webview.options = options(d);
+  d.webviewCreated(webview);
   webview.html = webviewHtml({
     cspSource: webview.cspSource,
     scriptUri: webview.asWebviewUri(vscode.Uri.joinPath(d.extensionUri, "dist", "main.webview.js")).toString(),
