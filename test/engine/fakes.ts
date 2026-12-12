@@ -202,7 +202,11 @@ export class FakeChanges implements ChangeTrackerPort {
     this.calls.push("fenced");
     return { turnId: `turn${++this.turns}` };
   }
-  touch(): void {}
+  /** Each touch call as `sessionId: path, path`. */
+  readonly touched: string[] = [];
+  touch(sessionId: string, paths: string[]): void {
+    this.touched.push(`${sessionId}: ${paths.join(", ")}`);
+  }
   beforeWrite(): Promise<void> {
     return Promise.resolve();
   }

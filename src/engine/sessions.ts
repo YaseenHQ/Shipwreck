@@ -134,6 +134,8 @@ export class ThreadSession {
   readonly terminals = new Map<string, TerminalBuf>();
   /** Set by a state event that arrives while a resume is pending; the resume answer must not override it. */
   stateSeen = false;
+  /** Paths already reported to ChangeTrackerPort.touch, per tool entry or terminal. */
+  private readonly touched = new Map<string, Set<string>>();
 
   constructor(
     readonly threadId: string,
@@ -201,6 +203,11 @@ export class ThreadSession {
 
   apply(e: DomainEvent, child?: string): void {
     this.publish(this.transcript.apply(e, child));
+    if (e.t === "tool.upsert" && e.patch.locations) {
+      this.touch(entryKey("tool_call", e.toolCallId, child), e.sessionId, e.patch.locations.map((l) => l.path));
+    } else if (e.t === "terminal.update" && e.patch.cwd) {
+      this.touch(`terminal\n${e.terminalId}`, e.sessionId, [e.patch.cwd]);
+    }
     if (child) {
       if (e.t === "terminal.update" || e.t === "terminal.chunk") this.terminal(e);
       return; // a child's config, usage and state are its own, not the parent's
@@ -293,6 +300,7 @@ export class ThreadSession {
     const b = this.binding;
     this.binding = undefined;
     this.children.clear();
+    this.touched.clear();
     this.stateSeen = false;
     this.turns.reset("idle");
     this.emitSession();
@@ -336,6 +344,7 @@ export class ThreadSession {
   private ingest(s: DiffSighting): void {
     const changes = this.d.changes;
     if (!changes) return;
+    this.touch(s.key, s.sessionId, s.diff.changes.flatMap((c) => (c.oldPath ? [c.path, c.oldPath] : [c.path])));
     void changes
       .ingestDiff(s.sessionId, s.diff)
       .then(({ patchRef, stats }) => {
@@ -346,6 +355,24 @@ export class ThreadSession {
         this.publish(this.transcript.patch(s.key, { content }));
       })
       .catch(() => undefined);
+  }
+
+  /**
+   * Reports paths a session touched, for change attribution. A subagent's
+   * paths count for the bound session, whose turn fence covers its work.
+   */
+  private touch(source: string, sessionId: string, paths: readonly string[]): void {
+    const changes = this.d.changes;
+    if (!changes) return;
+    let seen = this.touched.get(source);
+    if (!seen) this.touched.set(source, (seen = new Set()));
+    const fresh: string[] = [];
+    for (const p of paths) {
+      if (!p || seen.has(p)) continue;
+      seen.add(p);
+      fresh.push(p);
+    }
+    if (fresh.length) changes.touch(this.binding?.sessionId ?? sessionId, fresh);
   }
 }
 

@@ -137,6 +137,23 @@ describe("session registry", () => {
     expect(byKey(t.entries(), "tool_call:e")).toMatchObject({ content: [{ type: "diff", patchRef: { id: "blob" }, stats: { add: 7, del: 1 } }] });
   });
 
+  it("tells the change tracker which paths the session and its subagents touched", async () => {
+    const changes = new FakeChanges();
+    const t = await harness({ changes });
+    const s = t.sessionId;
+    t.client.emit({ t: "subagent", parentSessionId: s, childSessionId: "kid", patch: {} });
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "r", patch: { locations: [{ path: "/w/a" }] } });
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "r", patch: { locations: [{ path: "/w/a" }, { path: "/w/b" }] } });
+    t.client.emit({
+      t: "tool.content",
+      sessionId: "kid",
+      toolCallId: "e",
+      item: { type: "diff", changes: [{ operation: "move", path: "/w/c", oldPath: "/w/old" }] },
+    });
+    t.client.emit({ t: "terminal.update", sessionId: s, terminalId: "term", patch: { cwd: "/w/sub" } });
+    expect(changes.touched).toEqual([`${s}: /w/a`, `${s}: /w/b`, `${s}: /w/c, /w/old`, `${s}: /w/sub`]);
+  });
+
   it("cancels a tool only while it advertises cancel", async () => {
     const t = await harness();
     t.client.emit({ t: "tool.upsert", sessionId: t.sessionId, toolCallId: "t", patch: { canCancel: false } });
