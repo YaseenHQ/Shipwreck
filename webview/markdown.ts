@@ -399,7 +399,8 @@ function relex(s: Stream | undefined, src: string): { blocks: Block[]; defs: Lin
  */
 function escapedText(tok: Token): boolean {
   let found = false;
-  tails.plain.walkTokens([tok], (t) => {
+  // No extensions: the callbacks run synchronously and return nothing to await.
+  void tails.plain.walkTokens([tok], (t) => {
     if (t.type === "text" && (t as Tokens.Text).escaped) found = true;
   });
   return found;
@@ -409,7 +410,7 @@ function renderWith(m: Marked, tok: Token, defs: Links): string {
   const raw = escapedText(tok);
   const own = raw || TASK.test(tok.raw) ? (structuredClone(tok) as Token) : tok;
   if (raw) {
-    tails.plain.walkTokens([own], (t) => {
+    void tails.plain.walkTokens([own], (t) => {
       if (t.type === "text") (t as Tokens.Text).escaped = false;
     });
   }
