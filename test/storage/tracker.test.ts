@@ -1,0 +1,146 @@
+import * as fs from "fs";
+import * as path from "path";
+import { afterEach, describe, expect, it } from "vitest";
+import { EditTracker } from "../../src/edits/tracker";
+import { ManualWatchSource } from "../../src/edits/watcher";
+import { findGit, makeRepo, read, tempDir, write } from "./repo";
+
+const open: EditTracker[] = [];
+afterEach(() => {
+  for (const t of open.splice(0)) t.dispose();
+});
+
+function tracker(baseDir = tempDir("store")) {
+  const watch = new ManualWatchSource();
+  const t = new EditTracker({ baseDir, git: findGit, watch, maintenanceDelayMs: 0 });
+  open.push(t);
+  return { t, watch, baseDir };
+}
+
+describe("change tracking", () => {
+  it("attributes concurrent sessions, and Undo on one leaves the other's work intact", async () => {
+    const repo = makeRepo({ "a.txt": "a1\n", "b.txt": "b1\n", "c.txt": "c1\n" });
+    const { t, watch } = tracker();
+    t.bindThread("s1", "thread-1");
+    t.bindThread("s2", "thread-2");
+    const f1 = await t.begin("s1", [repo]);
+    const f2 = await t.begin("s2", [repo]);
+
+    const a = write(repo, "a.txt", "a2 by session one\n");
+    t.touch("s1", [a]);
+    const b = write(repo, "b.txt", "b2 by session two\n");
+    t.touch("s2", [b]);
+    const c = write(repo, "c.txt", "c2 by the user\n");
+    watch.fire(a, b, c);
+
+    const one = await t.finish("s1", f1.turnId);
+    const two = await t.finish("s2", f2.turnId);
+    const view = (files: { path: string; attribution: string }[]) =>
+      Object.fromEntries(files.map((f) => [path.basename(f.path), f.attribution]));
+    expect(view(one)).toEqual({ "a.txt": "session", "b.txt": "other", "c.txt": "other" });
+    expect(view(two)).toEqual({ "a.txt": "other", "b.txt": "session", "c.txt": "other" });
+    expect(one.find((f) => f.path === a)).toMatchObject({ operation: "modify", add: 1, del: 1 });
+
+    const r = await t.revert("thread-1", [f1.turnId]);
+    expect(r).toEqual({ status: "done", reverted: [a], failed: [] });
+    expect(read(repo, "a.txt")).toBe("a1\n");
+    expect(read(repo, "b.txt")).toBe("b2 by session two\n");
+    expect(read(repo, "c.txt")).toBe("c2 by the user\n");
+  });
+
+  it("asks before discarding editor edits made during the turn, and keeps later edits with a three-way undo", async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => `line ${i}`);
+    const repo = makeRepo({ "doc.txt": lines.join("\n") + "\n", "notes.txt": "n1\n" });
+    const { t, watch } = tracker();
+    const fence = await t.begin("s", [repo]);
+    const doc = path.join(repo, "doc.txt");
+    const notes = path.join(repo, "notes.txt");
+    t.touch("s", [doc, notes]);
+    // The agent changes line 1 of doc; the user types in notes while the turn runs.
+    write(repo, "doc.txt", lines.map((l, i) => (i === 1 ? "line 1 changed by the agent" : l)).join("\n") + "\n");
+    write(repo, "notes.txt", "n1\nagent note\nuser typed this\n");
+    t.noteEditorEdit(notes);
+    watch.fire(doc, notes);
+    await t.finish("s", fence.turnId);
+
+    // After the turn, the user edits line 25 of doc.
+    const later = lines.map((l, i) => (i === 1 ? "line 1 changed by the agent" : i === 25 ? "line 25 user edit" : l));
+    write(repo, "doc.txt", later.join("\n") + "\n");
+
+    expect(await t.revert("s", [fence.turnId])).toEqual({ status: "confirm", editorEdited: [notes] });
+    expect(read(repo, "notes.txt")).toBe("n1\nagent note\nuser typed this\n");
+
+    const done = await t.revert("s", [fence.turnId], { discardEditorEdits: true });
+    expect(done).toMatchObject({ status: "done", failed: [] });
+    expect(read(repo, "notes.txt")).toBe("n1\n");
+    expect(read(repo, "doc.txt")).toBe(lines.map((l, i) => (i === 25 ? "line 25 user edit" : l)).join("\n") + "\n");
+
+    // Redo puts the agent's change back on top of the user's edit.
+    await t.redo("s", [fence.turnId], doc);
+    expect(read(repo, "doc.txt")).toBe(later.join("\n") + "\n");
+  });
+
+  it("restores CRLF and mixed line endings byte for byte, from a fresh instance", async () => {
+    const original = Buffer.from("one\r\ntwo\r\nthree\nfour\r\n");
+    const repo = makeRepo({ "w.txt": original, ".gitattributes": "* text=auto\n" }, { "core.autocrlf": "true" });
+    // The checkout rewrote line endings; put the exact bytes back as the user's working copy.
+    write(repo, "w.txt", original);
+    const baseDir = tempDir("store");
+    const first = tracker(baseDir);
+    const fence = await first.t.begin("s", [repo]);
+    const w = write(repo, "w.txt", "rewritten\n");
+    first.t.touch("s", [w]);
+    first.watch.fire(w);
+    expect(await first.t.finish("s", fence.turnId)).toHaveLength(1);
+    await first.t.flush();
+    first.t.dispose();
+
+    const second = tracker(baseDir);
+    expect(await second.t.revert("s", [fence.turnId])).toMatchObject({ status: "done", reverted: [w] });
+    expect(fs.readFileSync(w).equals(original)).toBe(true);
+  });
+
+  it("records structured move, copy and binary changes as whole files and undoes them", async () => {
+    const repo = makeRepo({ "old.ts": "export const x = 1;\n", "src.ts": "export const y = 2;\n" });
+    const { t, watch } = tracker();
+    const fence = await t.begin("s", [repo]);
+    const oldP = path.join(repo, "old.ts");
+    const newP = path.join(repo, "moved", "new.ts");
+    const srcP = path.join(repo, "src.ts");
+    const copyP = path.join(repo, "copy.ts");
+    const binP = path.join(repo, "logo.bin");
+    const res = await t.ingestDiff("s", {
+      changes: [
+        { operation: "move", path: newP, oldPath: oldP },
+        { operation: "copy", path: copyP, oldPath: srcP },
+        { operation: "add", path: binP, fileType: "binary" },
+      ],
+      patch: {
+        format: "git_patch",
+        text: `--- ${oldP}\n+++ ${newP}\n@@ -1 +1,2 @@\n export const x = 1;\n+export const z = 3;\n`,
+      },
+    });
+    expect(res.stats).toEqual({ add: 1, del: 0 });
+    fs.mkdirSync(path.dirname(newP));
+    fs.renameSync(oldP, newP);
+    fs.appendFileSync(newP, "export const z = 3;\n");
+    fs.copyFileSync(srcP, copyP);
+    fs.writeFileSync(binP, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3]));
+    watch.fire(oldP, newP, copyP, binP);
+
+    const files = await t.finish("s", fence.turnId);
+    const byName = Object.fromEntries(files.map((f) => [path.basename(f.path), f]));
+    expect(Object.keys(byName).sort()).toEqual(["copy.ts", "logo.bin", "new.ts"]);
+    expect(byName["new.ts"]).toMatchObject({ operation: "move", oldPath: oldP, attribution: "session" });
+    expect(byName["copy.ts"]).toMatchObject({ operation: "copy", oldPath: srcP });
+    expect(byName["logo.bin"]).toMatchObject({ operation: "add", binary: true });
+
+    const undo = await t.revert("s", [fence.turnId]);
+    expect(undo).toMatchObject({ status: "done", failed: [] });
+    expect(read(repo, "old.ts")).toBe("export const x = 1;\n");
+    expect(fs.existsSync(newP)).toBe(false);
+    expect(fs.existsSync(copyP)).toBe(false);
+    expect(fs.existsSync(binP)).toBe(false);
+    expect(read(repo, "src.ts")).toBe("export const y = 2;\n");
+  });
+});
