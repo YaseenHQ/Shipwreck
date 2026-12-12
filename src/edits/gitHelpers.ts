@@ -137,6 +137,14 @@ export function blobId(bytes: Uint8Array): string {
 export class LooseObjects {
   /** Ids known to exist here, so repeated writes cost one Set lookup. */
   private readonly known = new Set<string>();
+  /**
+   * Blobs accepted but not yet on disk. Writing a file costs milliseconds on
+   * Windows (scanners inspect each new file), so writes happen behind the
+   * caller; reads see pending blobs at once.
+   */
+  private readonly pending = new Map<string, Uint8Array>();
+  private writing?: Promise<void>;
+  private readonly dirs = new Set<string>();
 
   constructor(readonly dir: string) {}
 
@@ -145,7 +153,7 @@ export class LooseObjects {
   }
 
   has(oid: string): boolean {
-    if (this.known.has(oid)) return true;
+    if (this.known.has(oid) || this.pending.has(oid)) return true;
     if (fs.existsSync(this.file(oid))) {
       this.known.add(oid);
       return true;
@@ -153,10 +161,31 @@ export class LooseObjects {
     return false;
   }
 
-  /** Stores a blob; returns its id. */
-  async writeBlob(bytes: Uint8Array, oid = blobId(bytes)): Promise<string> {
-    if (!this.has(oid)) await this.writeObject("blob", bytes, oid);
-    return oid;
+  /** Stores a blob (written in the background; `flush` waits for it); returns its id. */
+  writeBlob(bytes: Uint8Array, oid = blobId(bytes)): Promise<string> {
+    if (!this.has(oid)) {
+      this.pending.set(oid, bytes);
+      this.writing ??= new Promise<void>((resolve) => setImmediate(resolve)).then(() => this.drain());
+    }
+    return Promise.resolve(oid);
+  }
+
+  private async drain(): Promise<void> {
+    while (this.pending.size) {
+      const [oid, bytes] = this.pending.entries().next().value!;
+      try {
+        await this.writeObject("blob", bytes, oid);
+      } catch (e) {
+        console.warn("[shipwreck] could not store a file version", e instanceof Error ? e.message : e);
+      }
+      this.pending.delete(oid);
+    }
+    this.writing = undefined;
+  }
+
+  /** Waits until every accepted blob is on disk. */
+  async flush(): Promise<void> {
+    while (this.writing) await this.writing;
   }
 
   /** A tree of `100644` blob entries, named in order; used to keep blobs reachable from a ref. */
@@ -172,7 +201,11 @@ export class LooseObjects {
 
   private async writeObject(type: string, body: Uint8Array, oid: string): Promise<void> {
     const file = this.file(oid);
-    await fsp.mkdir(path.dirname(file), { recursive: true });
+    const dir = path.dirname(file);
+    if (!this.dirs.has(dir)) {
+      await fsp.mkdir(dir, { recursive: true });
+      this.dirs.add(dir);
+    }
     const data = zlib.deflateSync(Buffer.concat([Buffer.from(`${type} ${body.length}\0`), body]), { level: 1 });
     const tmp = `${file}.tmp-${process.pid}-${crypto.randomBytes(4).toString("hex")}`;
     await fsp.writeFile(tmp, data);
@@ -188,6 +221,8 @@ export class LooseObjects {
 
   /** A blob's bytes, or undefined when it is not stored loose here. */
   async readBlob(oid: string): Promise<Buffer | undefined> {
+    const queued = this.pending.get(oid);
+    if (queued) return Buffer.from(queued);
     let raw: Buffer;
     try {
       raw = zlib.inflateSync(await fsp.readFile(this.file(oid)));

@@ -1,7 +1,7 @@
 import * as fc from "fast-check";
 import * as fs from "fs";
 import * as path from "path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import type { Entry, TxOp } from "../../src/protocol";
 import { JournalThreadStore } from "../../src/threads/journalStore";
 import { ThreadStore } from "../../src/threads/store";
@@ -12,8 +12,14 @@ import { tempDir } from "./repo";
 const msg = (id: string, text: string): Entry => ({ key: `agent_message:${id}`, kind: "agent_message", messageId: id, ts: 1, parts: [{ type: "text", text }] });
 const meta = (id: string): ThreadMeta => ({ id, title: id, createdAt: 1, updatedAt: 1, agents: ["a"], backing: [] });
 
+const stores: JournalThreadStore[] = [];
+afterEach(async () => {
+  for (const s of stores.splice(0)) await s.dispose();
+});
+
 async function fresh(dir: string, o: ConstructorParameters<typeof JournalThreadStore>[1] = {}) {
   const s = new JournalThreadStore(dir, { clock: new FakeClock(), ...o });
+  stores.push(s);
   await s.load();
   return s;
 }
@@ -40,7 +46,7 @@ describe("thread journal", () => {
             continue;
           }
           if (s.t === "reopen") {
-            await store.flush();
+            await store.dispose();
             store = await fresh(dir);
             continue;
           }
@@ -66,9 +72,10 @@ describe("thread journal", () => {
         }
         const all = await store.loadTail("t", 100);
         expect(all.entries).toEqual(model);
-        await store.flush();
-        const reopened = await (await fresh(dir)).loadTail("t", 100);
-        expect(reopened.entries).toEqual(model);
+        await store.dispose();
+        const again = await fresh(dir);
+        expect((await again.loadTail("t", 100)).entries).toEqual(model);
+        await again.dispose();
         fs.rmSync(dir, { recursive: true, force: true });
       }),
       { numRuns: 60 },
@@ -79,7 +86,7 @@ describe("thread journal", () => {
     const dir = tempDir("journal");
     const store = await fresh(dir);
     store.append("t", Array.from({ length: 10 }, (_, i) => ({ op: "upsert" as const, entry: msg(`m${i}`, `${i}`) })));
-    await store.flush();
+    await store.dispose();
     const s2 = await fresh(dir);
     const tail = await s2.loadTail("t", 4);
     expect(tail.entries.map((e) => e.key)).toEqual(["m6", "m7", "m8", "m9"].map((m) => `agent_message:${m}`));
@@ -95,14 +102,14 @@ describe("thread journal", () => {
     const dir = tempDir("journal");
     const store = await fresh(dir);
     store.append("t", [{ op: "upsert", entry: msg("a", "one") }, { op: "upsert", entry: msg("b", "two") }]);
-    await store.flush();
+    await store.dispose();
     const file = path.join(dir, "journals", "t.jsonl");
     fs.appendFileSync(file, '{"op":"upsert","key":"agent_message:c","entry":{"key":"agent_mes');
 
     const after = await fresh(dir);
     expect((await after.loadTail("t", 10)).entries.map((e) => e.key)).toEqual(["agent_message:a", "agent_message:b"]);
     after.append("t", [{ op: "upsert", entry: msg("d", "four") }]);
-    await after.flush();
+    await after.dispose();
     const again = await fresh(dir);
     expect((await again.loadTail("t", 10)).entries.map((e) => e.key)).toEqual(["agent_message:a", "agent_message:b", "agent_message:d"]);
   });
@@ -152,6 +159,7 @@ describe("thread journal", () => {
     const legacyFile = path.join(dir, "threads", "t-1.json");
     expect(fs.existsSync(legacyFile)).toBe(false);
     expect(fs.existsSync(`${legacyFile}.bak`)).toBe(true);
+    await store.dispose();
     await (await fresh(dir)).loadTail("t-1", 1);
     expect(fs.existsSync(`${legacyFile}.bak`)).toBe(false);
   });

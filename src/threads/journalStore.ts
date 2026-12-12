@@ -20,11 +20,11 @@ import type { BlobRef, Clock, Disposable, Entry, EntryKey, EntryPage, QueueItem,
 import type { ThreadMeta } from "../types";
 import { BlobStore } from "./blobs";
 import {
-  appendAt,
   compactJournal,
   encodeEntry,
   hydrateEntry,
   type JournalIndex,
+  JournalWriter,
   type Loc,
   readEntries,
   removeLine,
@@ -67,6 +67,7 @@ interface OpenThread {
   /** Keys removed since the last write that have lines on disk. */
   removed: Set<EntryKey>;
   refs?: Set<string>;
+  writer: JournalWriter;
   lastUsed: number;
   tail: Promise<unknown>;
   busy: number;
@@ -184,6 +185,7 @@ export class JournalThreadStore implements ThreadStorePort {
       cache: new Map(),
       dirty: new Set(),
       removed: new Set(),
+      writer: new JournalWriter(file, id),
       lastUsed: this.clock.now(),
       tail: Promise.resolve(),
       busy: 0,
@@ -205,7 +207,9 @@ export class JournalThreadStore implements ThreadStorePort {
       for (const r of enc.refs) refs.add(r);
       lines.push(upsertLine(e.key, enc.json));
     }
-    await appendAt(file, 0, lines.join(""), id);
+    const w = new JournalWriter(file, id);
+    await w.append(0, lines.join(""));
+    await w.close();
     if (refs.size) await fsp.writeFile(this.refsFile(id), [...refs].map((r) => `${r}\n`).join(""));
     await retireLegacyThread(this.dir, id);
   }
@@ -220,6 +224,7 @@ export class JournalThreadStore implements ThreadStorePort {
       }
       if (!victim) return;
       this.open.delete(victim.id);
+      void victim.writer.close();
     }
   }
 
@@ -363,7 +368,7 @@ export class JournalThreadStore implements ThreadStorePort {
       }
       if (newRefs.length) await fsp.appendFile(this.refsFile(t.id), newRefs.map((r) => `${r}\n`).join(""));
       const text = lines.join("");
-      const res = await appendAt(t.file, t.disk.size, text, t.id);
+      const res = await t.writer.append(t.disk.size, text);
       if (res.headerLen) {
         t.disk.headerLen = res.headerLen;
         t.disk.live += res.headerLen;
@@ -397,6 +402,8 @@ export class JournalThreadStore implements ThreadStorePort {
   }
 
   private async compact(t: OpenThread): Promise<void> {
+    // Windows cannot replace a file that is open.
+    await t.writer.close();
     // Pending keys (no line yet) cannot exist here: write() just gave every live key a line.
     const disk = await compactJournal(t.file, { ...t.disk, keys: new Map([...t.keys].filter((kv): kv is [EntryKey, Loc] => !!kv[1])) }, t.id);
     t.disk = disk;
@@ -445,6 +452,7 @@ export class JournalThreadStore implements ThreadStorePort {
     if (t) {
       await t.tail;
       this.open.delete(threadId);
+      await t.writer.close();
     }
     await this.queueWrites.get(threadId);
     const mine = await this.readRefs(threadId);
@@ -498,8 +506,11 @@ export class JournalThreadStore implements ThreadStorePort {
     return this.blobs.get(ref);
   }
 
+  /** Flushes and closes every open journal. */
   async dispose(): Promise<void> {
     await this.flush();
+    for (const t of this.open.values()) await t.writer.close();
+    this.open.clear();
   }
 }
 

@@ -141,31 +141,53 @@ export async function readEntries(file: string, locs: Loc[]): Promise<(Entry | u
   }
 }
 
-/** Appends `text` at `size`, first cutting off any torn tail past it. Returns the new size. */
-export async function appendAt(file: string, size: number, text: string, threadId: string): Promise<{ size: number; base: number; headerLen: number }> {
-  let headerLen = 0;
-  let base = size;
-  let fh: fsp.FileHandle;
-  try {
-    fh = await fsp.open(file, "r+");
-  } catch {
-    fh = await fsp.open(file, "w+");
-  }
-  try {
-    const st = await fh.stat();
-    if (st.size !== size) await fh.truncate(size);
+/**
+ * Appends to one journal through a handle kept open while the thread is in
+ * memory: closing a growing file makes on-access scanners re-read all of it,
+ * which would make every append cost O(file).
+ */
+export class JournalWriter {
+  private fh?: fsp.FileHandle;
+
+  constructor(
+    readonly file: string,
+    private readonly threadId: string,
+  ) {}
+
+  /**
+   * Writes `text` at `size` (the end of the last complete line), first cutting
+   * off any torn tail past it. A new journal starts with its header.
+   */
+  async append(size: number, text: string): Promise<{ size: number; base: number; headerLen: number }> {
+    if (!this.fh) {
+      try {
+        this.fh = await fsp.open(this.file, "r+");
+      } catch {
+        this.fh = await fsp.open(this.file, "w+");
+      }
+      if ((await this.fh.stat()).size !== size) await this.fh.truncate(size);
+    }
+    let headerLen = 0;
     let out = text;
     if (size === 0) {
-      const h = headerLine(threadId);
+      const h = headerLine(this.threadId);
       headerLen = Buffer.byteLength(h);
       out = h + text;
-      base = headerLen;
     }
     const bytes = Buffer.from(out, "utf8");
-    await fh.write(bytes, 0, bytes.length, size);
-    return { size: size + bytes.length, base, headerLen };
-  } finally {
-    await fh.close();
+    try {
+      await this.fh.write(bytes, 0, bytes.length, size);
+    } catch (e) {
+      await this.close();
+      throw e;
+    }
+    return { size: size + bytes.length, base: size + headerLen, headerLen };
+  }
+
+  async close(): Promise<void> {
+    const fh = this.fh;
+    this.fh = undefined;
+    await fh?.close().catch(() => undefined);
   }
 }
 

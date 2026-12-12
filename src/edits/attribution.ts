@@ -43,9 +43,8 @@ export class TouchedSet {
   }
 
   has(absPath: string): boolean {
+    if (this.files.has(pathKey(absPath))) return true;
     this.resolveFolders();
-    const k = pathKey(absPath);
-    if (this.files.has(k)) return true;
     return this.folders.some((f) => isInside(f, absPath));
   }
 

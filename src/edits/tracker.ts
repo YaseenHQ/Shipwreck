@@ -268,14 +268,17 @@ export class EditTracker implements ChangeTrackerPort {
 
   private async finishTurn(t: Turn): Promise<ChangedFile[]> {
     // Everything the watcher saw is hashed; copy on write files it into `t.before`.
-    await Promise.all(t.stores.map((s) => s.refresh(this.cow(s))));
+    const hashed = await Promise.all(t.stores.map((s) => s.refresh(this.cow(s))));
+    const seen = (store: RootStore, key: string) => {
+      const h = hashed[t.stores.indexOf(store)];
+      return h === "all" || h.has(key);
+    };
     // Named files the watcher may have missed (excluded folders, outside every folder).
     const newNamed: { abs: string; store: RootStore }[] = [];
     await Promise.all(
       [...t.named].map(async ([key, abs]) => {
-        if (t.before.has(key) && !this.storeFor(abs, t.stores)) return;
         const store = this.storeFor(abs, t.stores);
-        if (!store) return;
+        if (!store || seen(store, key)) return;
         const now = await store.hashFile(abs);
         const prev = store.baseline.get(key);
         if (!prev && now) newNamed.push({ abs, store });
@@ -430,7 +433,7 @@ export class EditTracker implements ChangeTrackerPort {
     }
     if (bytes === null) await this.io.remove(f.path);
     else await this.io.write(f.path, bytes);
-    if (store) store.set(f.path, await store.hashFile(f.path), this.cow(store));
+    if (store) await store.setWritten(f.path, bytes, this.cow(store));
   }
 
   private async currentId(abs: string, store: RootStore | undefined): Promise<string | null> {
@@ -547,6 +550,7 @@ export class EditTracker implements ChangeTrackerPort {
     if (this.turns.size) return;
     for (const s of this.stores) {
       if (!s.isOpen) continue;
+      await s.flush();
       const tree = await s.objects.writeTree(s.storedBaselineIds());
       const ref = path.join(s.gitDir, "refs", "shipwreck", "baseline");
       await fsp.mkdir(path.dirname(ref), { recursive: true });
@@ -557,8 +561,10 @@ export class EditTracker implements ChangeTrackerPort {
     }
   }
 
+  /** Waits for records and stored file versions to reach the disk. */
   async flush(): Promise<void> {
     await this.records.flush();
+    await Promise.all([...this.stores.map((s) => s.flush()), this.outside.flush()]);
   }
 
   dispose(): void {

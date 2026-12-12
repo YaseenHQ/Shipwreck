@@ -206,15 +206,23 @@ export class RootStore {
    * Hashes the paths the watcher reported since the last call and moves the
    * baseline to their current content. New files that git ignores stay out.
    */
-  refresh(onBefore: BeforeChange): Promise<void> {
+  refresh(onBefore: BeforeChange): Promise<Set<string> | "all"> {
     return this.serial(async () => {
       const { paths, rescan } = this.dirty.drain();
-      if (rescan) return this.scanNow(onBefore);
+      if (rescan) {
+        await this.scanNow(onBefore);
+        return "all" as const;
+      }
       const fresh: { k: string; abs: string; state: FileState | null }[] = [];
       await Promise.all(
         paths.map(async (abs) => {
           if (!this.contains(abs)) return;
-          fresh.push({ k: pathKey(abs), abs, state: await this.hashFile(abs) });
+          const k = pathKey(abs);
+          const st = await fsp.lstat(abs).catch(() => undefined);
+          const prev = this.baseline.get(k);
+          // Same size and mtime as when it was last hashed: an event for our own write, or a touch.
+          if (st && prev && st.isFile() && st.size === prev.size && st.mtimeMs === prev.mtimeMs) return;
+          fresh.push({ k, abs, state: st ? await this.hashFile(abs, st) : null });
         }),
       );
       const unknown = fresh.filter((f) => f.state && !this.baseline.has(f.k));
@@ -232,7 +240,17 @@ export class RootStore {
         if (prev?.id !== f.state.id) onBefore(f.k, f.abs, prev?.id ?? null);
         this.baseline.set(f.k, f.state);
       }
+      return new Set(fresh.map((f) => f.k));
     });
+  }
+
+  /** Records bytes this process just wrote (Undo, Redo) without reading them back. */
+  async setWritten(abs: string, bytes: Uint8Array | null, onBefore: BeforeChange): Promise<void> {
+    if (!bytes) return this.set(abs, null, onBefore);
+    const id = blobId(bytes);
+    if (!this.indexIds.has(id) && bytes.length <= MAX_STORED_BYTES) await this.objects.writeBlob(bytes, id);
+    const st = await fsp.lstat(abs).catch(() => undefined);
+    this.set(abs, { abs, id, size: bytes.length, mtimeMs: st?.mtimeMs ?? 0 }, onBefore);
   }
 
   /** Sets a baseline entry to a state computed by the caller (end of turn, Undo). */
@@ -249,11 +267,11 @@ export class RootStore {
   }
 
   /** Reads, hashes and stores a file; null when it is missing or not a regular file. */
-  async hashFile(abs: string): Promise<FileState | null> {
+  async hashFile(abs: string, stat?: fs.Stats): Promise<FileState | null> {
     let bytes: Buffer;
     let st: fs.Stats;
     try {
-      st = await fsp.lstat(abs);
+      st = stat ?? (await fsp.lstat(abs));
       if (!st.isFile()) return null;
       bytes = await fsp.readFile(abs);
     } catch {
@@ -327,6 +345,11 @@ export class RootStore {
     const tmp = `${this.statCacheFile()}.tmp-${process.pid}`;
     await fsp.writeFile(tmp, JSON.stringify({ v: STAT_CACHE_VERSION, root: this.key, files }));
     await fsp.rename(tmp, this.statCacheFile());
+  }
+
+  /** Waits for background object writes. */
+  flush(): Promise<void> {
+    return this.objects.flush();
   }
 
   dispose(): void {
