@@ -204,9 +204,14 @@ describe("shutdown and terminals (L2, L4)", () => {
     const alive = (pid: number) => {
       try {
         process.kill(pid, 0);
-        return true;
       } catch {
         return false;
+      }
+      // A killed process whose new parent never reaps it (PID 1 in some containers) lingers as a zombie: it is dead.
+      try {
+        return !/^State:\s+Z/m.test(fs.readFileSync(`/proc/${pid}/status`, "utf8"));
+      } catch {
+        return true; // no /proc (macOS): signal 0 succeeding means alive
       }
     };
     for (let i = 0; i < 20 && alive(grandchild); i++) await new Promise((r) => setTimeout(r, 50));
