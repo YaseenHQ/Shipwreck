@@ -171,12 +171,16 @@ export class Transcript {
   private readonly aliases = new Map<string, EntryKey>();
   /** Tool entries not yet finished, for the cancel ladder. */
   private readonly openTools = new Set<EntryKey>();
-  /** Tool keys in the last reported background list. */
-  private background = new Set<EntryKey>();
+  /** Tool keys in the last reported background list, per source ("" for the thread's own session, else the child id). */
+  private readonly background = new Map<string, Set<EntryKey>>();
   /** Local prompts whose messageId is not known yet; user-message events wait while any is pending. */
   private pendingEcho = 0;
   private readonly echoBuffer: { e: DomainEvent; from?: string }[] = [];
-  /** Replay into a transcript that already had entries: only known keys are updated (no duplicates). */
+  /**
+   * Replay into a transcript that already had entries: only known keys are
+   * updated, and streamed pieces (chunks, pushed tool content) for them are
+   * dropped, since the stored entry already holds them (no duplicates).
+   */
   private replay: "fresh" | "merge" | undefined;
   private readonly now: () => number;
   private readonly onDiff?: (d: DiffSighting) => void;
@@ -188,6 +192,7 @@ export class Transcript {
     this.list.forEach((e, i) => {
       this.index.set(e.key, i);
       this.track(e);
+      if (e.kind === "tool_call" && e.background) this.backgroundOf(e.sessionId).add(e.key);
       if (e.kind === "user_message" && e.key !== entryKey("user_message", e.messageId, e.sessionId)) {
         this.aliases.set(e.messageId, e.key);
       }
@@ -326,7 +331,7 @@ export class Transcript {
         const key = entryKey("tool_call", e.toolCallId, from);
         const prev = this.get(key);
         if (!prev) return this.tool(e.toolCallId, { content: [e.item] }, e.sessionId, from);
-        if (prev.kind !== "tool_call" || this.skipNew(key)) return [];
+        if (prev.kind !== "tool_call" || this.replay === "merge") return [];
         const view = toView(e.item);
         const ops = this.commit([{ op: "push", key, field: "content", item: view }]);
         if (e.item.type === "diff") this.onDiff?.({ key, index: prev.content.length, view, diff: e.item, sessionId: e.sessionId });
@@ -419,6 +424,7 @@ export class Transcript {
             ...(from ? { sessionId: from } : {}),
           });
         }
+        if (this.replay === "merge") return [];
         return this.patch(key, { summary: joinBlock(prev.summary ?? [], e.block) });
       }
       case "terminal.update":
@@ -469,7 +475,7 @@ export class Transcript {
       const fresh = make();
       return this.commit([{ op: "upsert", entry: { ...fresh, parts: [block] } as Entry }]);
     }
-    if (!hasParts(prev)) return [];
+    if (!hasParts(prev) || this.replay === "merge") return [];
     if (block.type === "text") {
       const last = prev.parts.length - 1;
       const part = prev.parts[last]?.type === "text" ? last : prev.parts.length;
@@ -519,7 +525,7 @@ export class Transcript {
               status: "pending",
               content: [],
               canCancel: false,
-              ...(this.background.has(key) ? { background: true } : {}),
+              ...(this.backgroundOf(from).has(key) ? { background: true } : {}),
               ...fields,
               ts: this.now(),
               ...(from ? { sessionId: from } : {}),
@@ -542,13 +548,19 @@ export class Transcript {
       const e = this.get(key);
       if (e?.kind === "tool_call" && !e.background) ops.push(...this.commit([{ op: "patch", key, fields: { background: true } }]));
     }
-    for (const key of this.background) {
+    for (const key of this.backgroundOf(from)) {
       if (next.has(key)) continue;
       const e = this.get(key);
       if (e?.kind === "tool_call" && e.background) ops.push(...this.commit([{ op: "patch", key, fields: { background: false } }]));
     }
-    this.background = next;
+    this.background.set(from ?? "", next);
     return ops;
+  }
+
+  private backgroundOf(source: string | undefined): Set<EntryKey> {
+    let set = this.background.get(source ?? "");
+    if (!set) this.background.set(source ?? "", (set = new Set()));
+    return set;
   }
 }
 

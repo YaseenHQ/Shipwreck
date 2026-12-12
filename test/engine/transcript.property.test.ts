@@ -295,6 +295,21 @@ describe("transcript reducer", () => {
     expect(tr.entries.map((e) => e.key)).toEqual(["agent_message:a", "user_message:idem"]);
   });
 
+  it("does not append a replay's chunks to entries it already holds", () => {
+    const stored = new Transcript({ now: () => 0 });
+    stored.apply(chunk("agent", "a1", "hello"));
+    stored.apply({ t: "tool.upsert", sessionId: S, toolCallId: "t", patch: { title: "Read", content: [{ type: "content", content: text("out") }] } });
+    const tr = new Transcript({ now: () => 0, entries: stored.entries });
+    tr.beginReplay();
+    tr.apply(chunk("agent", "a1", "hello"));
+    tr.apply({ t: "tool.content", sessionId: S, toolCallId: "t", item: { type: "content", content: text("out") } });
+    tr.endReplay();
+    expect(tr.entries).toEqual(stored.entries);
+    // Live chunks after the replay append again.
+    tr.apply(chunk("agent", "a1", "!"));
+    expect(tr.get("agent_message:a1")).toMatchObject({ parts: [text("hello!")] });
+  });
+
   it("cancels unfinished foreground tools only", () => {
     const tr = new Transcript({ now: () => 0 });
     tr.apply({ t: "tool.upsert", sessionId: S, toolCallId: "fg", patch: { status: "in_progress" } });
@@ -304,5 +319,19 @@ describe("transcript reducer", () => {
     tr.cancelOpenTools();
     const st = (k: string) => (tr.get(`tool_call:${k}`) as Extract<Entry, { kind: "tool_call" }>).status;
     expect([st("fg"), st("bg"), st("done")]).toEqual(["cancelled", "in_progress", "completed"]);
+  });
+
+  it("keeps each session's background list apart, including after a restore", () => {
+    const tr = new Transcript({ now: () => 0 });
+    tr.apply({ t: "tool.upsert", sessionId: S, toolCallId: "bg", patch: { status: "in_progress" } });
+    tr.apply({ t: "state", sessionId: S, state: "running", background: [{ type: "tool_call", toolCallId: "bg" }] });
+    // A subagent reporting its own (empty) list leaves the parent's alone.
+    tr.apply({ t: "state", sessionId: "kid", state: "running", background: [] }, "kid");
+    tr.cancelOpenTools();
+    expect(tr.get("tool_call:bg")).toMatchObject({ background: true, status: "in_progress" });
+
+    const restored = new Transcript({ now: () => 0, entries: tr.entries });
+    restored.apply({ t: "state", sessionId: S, state: "idle", background: [] });
+    expect(restored.get("tool_call:bg")).toMatchObject({ background: false });
   });
 });
