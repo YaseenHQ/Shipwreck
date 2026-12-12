@@ -328,7 +328,9 @@ export class EditorContextSource implements vscode.Disposable {
         if (!this.git && this.connectGit()) this.refresh();
       }),
     );
-    this.connectGit();
+    // An inactive capture() may already have connected without subscribing.
+    if (this.git) this.subscribeGit(this.git);
+    else this.connectGit();
     this.refresh();
   }
 

@@ -74,4 +74,33 @@ describe("editor context", () => {
     expect(refreshes()).toBe(0);
     source.dispose();
   });
+
+  it("keeps git status live once shown, even after a capture while hidden", () => {
+    const repoChanged = new EventEmitter<void>();
+    const state = {
+      indexChanges: [] as { uri: typeof file; status: number }[],
+      workingTreeChanges: [] as { uri: typeof file; status: number }[],
+      untrackedChanges: [] as { uri: typeof file; status: number }[],
+      onDidChange: repoChanged.event,
+    };
+    const git = { repositories: [{ state }], onDidOpenRepository: new EventEmitter().event, onDidCloseRepository: new EventEmitter().event };
+    const getExtension = extensions.getExtension;
+    (extensions as unknown as AnyRecord).getExtension = () => ({ isActive: true, exports: { getAPI: () => git } });
+    try {
+      window.activeTextEditor = editor("const a = 1;", 0, 0);
+      const source = new EditorContextSource(150);
+      expect(source.capture()?.git).toBeUndefined();
+
+      source.setActive(true);
+      const seen: (string | undefined)[] = [];
+      source.onDidChange((c) => seen.push(c?.git));
+      state.workingTreeChanges = [{ uri: file, status: 5 }];
+      repoChanged.fire();
+      vi.advanceTimersByTime(500);
+      expect(seen).toEqual(["M"]);
+      source.dispose();
+    } finally {
+      (extensions as unknown as AnyRecord).getExtension = getExtension;
+    }
+  });
 });
