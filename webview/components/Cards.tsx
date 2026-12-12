@@ -1,7 +1,8 @@
-import React, { memo, useMemo, useState } from "react";
-import type { ChatEntry, PlanItem } from "../../src/types";
+import React, { memo, useEffect, useMemo, useRef, useState } from "react";
+import type { ElicitationPropertySchema, PermissionOption, SessionState } from "../../src/protocol/domain";
+import type { EntryOf } from "../model";
 import { post } from "../store";
-import { IconCheck, IconKey, IconPlan, IconShieldCheck, IconX } from "../icons";
+import { IconCheck, IconKey, IconPlan, IconAgent, IconShieldCheck, IconSpinner, IconX } from "../icons";
 import { Markdown } from "./Parts";
 import { kindIcon, shortPath } from "./ToolCall";
 
@@ -13,59 +14,108 @@ function permButtonClass(kind: string): string {
   return "btn small";
 }
 
-export const PermissionCard = memo(function PermissionCard({
-  entry,
-}: {
-  entry: Extract<ChatEntry, { kind: "permission" }>;
-}): React.JSX.Element {
-  const title = entry.toolCall.title ?? entry.toolCall.name ?? "Tool call";
-  const path = entry.toolCall.locations?.[0]?.path;
+/* Bidi controls and zero-width characters can make a command read as something else: show them. */
+const HIDDEN = /[​-‏‪-‮⁠-⁤⁦-⁩﻿]/g;
 
-  if (entry.state !== "pending") {
-    const selected =
-      entry.state === "selected"
-        ? entry.options.find((o) => o.optionId === entry.selectedOptionId)
-        : undefined;
+export function revealHidden(s: string): string {
+  return s.replace(HIDDEN, (c) => `<U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}>`);
+}
+
+/** The option Enter picks: the first allow option. */
+export function defaultAllow(options: readonly PermissionOption[]): PermissionOption | undefined {
+  return options.find((o) => o.kind.startsWith("allow"));
+}
+
+/** The option Esc picks: the first one-time reject, then any reject. */
+export function defaultReject(options: readonly PermissionOption[]): PermissionOption | undefined {
+  return options.find((o) => o.kind === "reject_once") ?? options.find((o) => o.kind.startsWith("reject"));
+}
+
+/* Cards already focused once; a card that scrolls back into view does not take focus again. */
+const focused = new Set<string>();
+
+export const PermissionCard = memo(function PermissionCard({ entry }: { entry: EntryOf<"permission"> }): React.JSX.Element {
+  const ref = useRef<HTMLDivElement>(null);
+  const subject = entry.subject;
+  const toolKind = subject?.type === "tool_call" ? (subject.patch.kind ?? undefined) : subject?.type === "command" ? "execute" : undefined;
+  const path = subject?.type === "tool_call" ? subject.patch.locations?.[0]?.path : undefined;
+  const command = subject?.type === "command" ? subject.command : undefined;
+  const pending = !entry.outcome;
+
+  useEffect(() => {
+    if (!pending || focused.has(entry.key)) return;
+    focused.add(entry.key);
+    // Take focus only when nothing else is being typed into.
+    const active = document.activeElement;
+    if (active instanceof HTMLTextAreaElement && active.value) return;
+    ref.current?.focus({ preventScroll: false });
+  }, [pending, entry.key]);
+
+  const answer = (optionId?: string) => post({ type: "permissionResponse", entryId: entry.key, optionId });
+
+  if (!pending) {
+    const o = entry.outcome;
+    const selected = o?.outcome === "selected" ? entry.options.find((x) => x.optionId === o.optionId) : undefined;
     const allowed = !!selected?.kind.startsWith("allow");
     return (
       <div className="row-head perm-resolved">
-        <span className={`row-ic ${allowed ? "ok" : ""}`}>
-          {allowed ? <IconCheck size={13} /> : <IconX size={13} />}
-        </span>
+        <span className={`row-ic ${allowed ? "ok" : ""}`}>{allowed ? <IconCheck size={13} /> : <IconX size={13} />}</span>
         <span className="truncate">
-          {allowed ? selected!.name : selected ? "Rejected" : "Dismissed"}
-          <span className="perm-resolved-title"> · {title}</span>
+          {selected && allowed ? selected.name : selected ? "Rejected" : "Dismissed"}
+          <span className="perm-resolved-title"> · {entry.title}</span>
         </span>
       </div>
     );
   }
 
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    // Keys typed into a button act on that button.
+    if (e.target !== ref.current) return;
+    if (e.key === "Enter") {
+      const o = defaultAllow(entry.options);
+      if (!o) return;
+      e.preventDefault();
+      answer(o.optionId);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      answer(defaultReject(entry.options)?.optionId);
+    }
+  };
+
+  const allow = defaultAllow(entry.options);
   return (
-    <div className="panel permission pending" role="group" aria-label="Permission required">
+    <div
+      ref={ref}
+      className="panel permission pending"
+      role="group"
+      tabIndex={0}
+      aria-label={`Permission required: ${entry.title}`}
+      aria-keyshortcuts={allow ? "Enter Escape" : "Escape"}
+      onKeyDown={onKeyDown}
+    >
       <div className="panel-head">
         <IconShieldCheck size={13} className="perm-ic" />
         <span>Permission required</span>
+        <span className="row-fill" />
+        <span className="perm-keys dim">
+          {allow ? `Enter: ${allow.name} · ` : ""}Esc: {defaultReject(entry.options) ? "Reject" : "Dismiss"}
+        </span>
       </div>
       <div className="perm-tool">
-        <span className="perm-kind">{kindIcon(entry.toolCall.kind, 13)}</span>
-        <span className="perm-title">{title}</span>
+        <span className="perm-kind">{kindIcon(toolKind, 13)}</span>
+        <span className="perm-title">{revealHidden(entry.title)}</span>
         {path && (
           <span className="perm-path mono truncate" title={path}>
             {shortPath(path)}
           </span>
         )}
       </div>
-      {entry.description && <div className="perm-description">{entry.description}</div>}
-      {entry.command && <pre className="perm-command mono">{entry.command}</pre>}
+      {entry.description && <div className="perm-description">{revealHidden(entry.description)}</div>}
+      {command && <pre className="perm-command mono">{revealHidden(command)}</pre>}
       <div className="panel-actions">
         {entry.options.map((o) => (
-          <button
-            key={o.optionId}
-            className={permButtonClass(o.kind)}
-            onClick={() =>
-              post({ type: "permissionResponse", entryId: entry.id, optionId: o.optionId })
-            }
-          >
+          <button key={o.optionId} className={permButtonClass(o.kind)} onClick={() => answer(o.optionId)}>
             {o.name}
           </button>
         ))}
@@ -76,11 +126,7 @@ export const PermissionCard = memo(function PermissionCard({
 
 /* ---------------- elicitation ---------------- */
 
-export const ElicitationCard = memo(function ElicitationCard({
-  entry,
-}: {
-  entry: Extract<ChatEntry, { kind: "elicitation" }>;
-}): React.JSX.Element {
+export const ElicitationCard = memo(function ElicitationCard({ entry }: { entry: EntryOf<"elicitation"> }): React.JSX.Element {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const { host, web } = useMemo(() => {
     try {
@@ -90,12 +136,12 @@ export const ElicitationCard = memo(function ElicitationCard({
       return { host: "", web: false };
     }
   }, [entry.url]);
-  const pending = entry.state === "pending";
+  const pending = !entry.outcome;
 
   const respond = (action: "accept" | "decline" | "cancel") => {
     post({
       type: "elicitationResponse",
-      entryId: entry.id,
+      entryId: entry.key,
       action,
       content: action === "accept" && entry.mode === "form" ? values : undefined,
     });
@@ -108,8 +154,9 @@ export const ElicitationCard = memo(function ElicitationCard({
     }
   };
 
+  const outcome = entry.outcome;
   return (
-    <div className={`panel elicitation ${entry.state}`}>
+    <div className={`panel elicitation ${outcome ?? "pending"}`}>
       <div className="panel-title">
         <IconKey size={14} className="elic-ic" />
         <span>{entry.message}</span>
@@ -165,24 +212,12 @@ export const ElicitationCard = memo(function ElicitationCard({
         </div>
       ) : (
         <div className="panel-outcome">
-          {entry.state === "accepted" ? "Submitted" : entry.state === "declined" ? "Declined" : "Cancelled"}
+          {outcome === "accepted" ? "Submitted" : outcome === "declined" ? "Declined" : outcome === "completed" ? "Done" : "Cancelled"}
         </div>
       )}
     </div>
   );
 });
-type FormProp = {
-  type?: string;
-  title?: string;
-  description?: string;
-  default?: unknown;
-  enum?: unknown[];
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  maxLength?: number;
-  items?: { type?: string; enum?: unknown[] };
-};
 
 function FormField({
   propKey,
@@ -192,22 +227,20 @@ function FormField({
   disabled,
 }: {
   propKey: string;
-  prop: FormProp;
+  prop: ElicitationPropertySchema;
   value: unknown;
   onChange: (v: unknown) => void;
   disabled?: boolean;
 }): React.JSX.Element {
-  if (prop.enum?.length) {
+  const choices = prop.enum ?? prop.oneOf?.map((o) => o.const);
+  if (choices?.length) {
+    const label = (v: unknown) => prop.oneOf?.find((o) => o.const === v)?.title ?? String(v);
     return (
-      <select
-        value={String(value ?? "")}
-        disabled={disabled}
-        onChange={(e) => onChange(e.target.value)}
-      >
+      <select value={String(value ?? "")} disabled={disabled} onChange={(e) => onChange(e.target.value)}>
         <option value="">—</option>
-        {prop.enum.map((v: unknown) => (
+        {choices.map((v: unknown) => (
           <option key={String(v)} value={String(v)}>
-            {String(v)}
+            {label(v)}
           </option>
         ))}
       </select>
@@ -215,14 +248,7 @@ function FormField({
   }
   switch (prop.type) {
     case "boolean":
-      return (
-        <input
-          type="checkbox"
-          checked={!!value}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.checked)}
-        />
-      );
+      return <input type="checkbox" checked={!!value} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />;
     case "integer":
     case "number":
       return (
@@ -234,7 +260,6 @@ function FormField({
         />
       );
     case "array":
-      // string multiselect
       if (prop.items?.enum?.length) {
         const selected = Array.isArray(value) ? (value as string[]) : [];
         return (
@@ -242,9 +267,7 @@ function FormField({
             multiple
             disabled={disabled}
             value={selected}
-            onChange={(e) =>
-              onChange([...e.target.selectedOptions].map((o) => o.value))
-            }
+            onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}
           >
             {prop.items.enum.map((v: unknown) => (
               <option key={String(v)} value={String(v)}>
@@ -261,7 +284,12 @@ function FormField({
           disabled={disabled}
           placeholder="comma separated"
           onChange={(e) =>
-            onChange(e.target.value.split(",").map((s) => s.trim()).filter(Boolean))
+            onChange(
+              e.target.value
+                .split(",")
+                .map((s) => s.trim())
+                .filter(Boolean),
+            )
           }
         />
       );
@@ -292,12 +320,25 @@ function PlanMark({ status }: { status?: string }): React.JSX.Element {
   return <span className="plan-mark" aria-label="Pending" />;
 }
 
-export const PlanCard = memo(function PlanCard({
-  entry,
-}: {
-  entry: Extract<ChatEntry, { kind: "plan" }>;
-}): React.JSX.Element {
-  const done = entry.entries.filter((e) => e.status === "completed").length;
+export const PlanCard = memo(function PlanCard({ entry }: { entry: EntryOf<"plan"> }): React.JSX.Element {
+  const body = entry.body;
+  if (body.type === "markdown") {
+    return (
+      <div className="plan">
+        <div className="row-head plan-head">
+          <span className="row-ic">
+            <IconPlan size={14} />
+          </span>
+          <span className="plan-title">Plan</span>
+        </div>
+        <div className="row-body plan-md">
+          <Markdown text={body.markdown} />
+        </div>
+      </div>
+    );
+  }
+  const items = body.items;
+  const done = items.filter((e) => e.status === "completed").length;
   return (
     <div className="plan">
       <div className="row-head plan-head">
@@ -306,15 +347,12 @@ export const PlanCard = memo(function PlanCard({
         </span>
         <span className="plan-title">Plan</span>
         <span className="plan-count">
-          {done} of {entry.entries.length} done
+          {done} of {items.length} done
         </span>
       </div>
       <ul className="row-body plan-list">
-        {entry.entries.map((item: PlanItem, i: number) => (
-          <li
-            key={i}
-            className={`plan-item ${item.status ?? "pending"} prio-${item.priority ?? "medium"}`}
-          >
+        {items.map((item, i) => (
+          <li key={i} className={`plan-item ${item.status} prio-${item.priority}`}>
             <PlanMark status={item.status} />
             <span className="plan-text">
               <Markdown text={item.content} />
@@ -322,6 +360,38 @@ export const PlanCard = memo(function PlanCard({
           </li>
         ))}
       </ul>
+    </div>
+  );
+});
+
+/* ---------------- subagents ---------------- */
+
+const STATE_LABEL: Record<SessionState, string> = {
+  idle: "Done",
+  running: "Working",
+  requires_action: "Needs input",
+  unknown: "Working",
+};
+
+/** One roster card per child session, updated in place. */
+export const SubagentCard = memo(function SubagentCard({ entry }: { entry: EntryOf<"subagent"> }): React.JSX.Element {
+  const working = entry.state === "running" || entry.state === "unknown";
+  const failed = entry.state === "idle" && (entry.stopReason === "error" || entry.stopReason === "refusal");
+  const label = failed ? "Failed" : entry.state === "idle" && entry.stopReason === "cancelled" ? "Cancelled" : STATE_LABEL[entry.state];
+  return (
+    <div className={`subagent state-${entry.state}${failed ? " failed" : ""}`} role="group" aria-label={`Subagent: ${entry.title ?? "untitled"}`}>
+      <span className="row-ic">
+        <IconAgent size={14} />
+      </span>
+      <span className="subagent-text">
+        <span className="subagent-title">{entry.title || "Subagent"}</span>
+        {entry.description && <span className="subagent-desc dim">{entry.description}</span>}
+      </span>
+      <span className="row-fill" />
+      <span className={`subagent-state${entry.state === "requires_action" ? " warn" : ""}`}>
+        {working && <IconSpinner size={11} />}
+        {label}
+      </span>
     </div>
   );
 });
