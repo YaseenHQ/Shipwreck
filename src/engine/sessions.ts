@@ -384,6 +384,7 @@ export class SessionRegistry {
       policy: this.policy,
       settings: deps.settings,
       now: () => deps.clock.now(),
+      newId: this.d.newId,
       mirror: deps.mirror,
       sink: {
         route: (sessionId) => {

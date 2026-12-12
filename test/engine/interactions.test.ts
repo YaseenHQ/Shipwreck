@@ -24,7 +24,11 @@ async function open(over: Partial<EngineDeps> = {}) {
   const { sessionId } = await reg.start("T", client, { agentId: "a", cwd: "/w", mcpServers: [] });
   const entries = () => store.entries.get("T") ?? [];
   const ask = (requestId = "r1", sid = sessionId): PermissionAsk => ({ sessionId: sid, requestId, title: "Edit file", options });
-  return { reg, client, sessionId, entries, ask };
+  /** The newest card for a request id; card keys are minted, not derived from the id. */
+  const card = (requestId = "r1"): Entry | undefined =>
+    [...entries()].reverse().find((e) => (e.kind === "permission" || e.kind === "elicitation") && e.requestId === requestId);
+  const keyOf = (requestId = "r1") => card(requestId)!.key;
+  return { reg, client, store, sessionId, entries, ask, card, keyOf };
 }
 
 describe("interaction broker", () => {
@@ -43,13 +47,13 @@ describe("interaction broker", () => {
     expect(cardAtToast?.kind).toBe("permission");
     expect(t.reg.broker.pendingIn("T")).toBe(1);
 
-    expect(t.reg.answerPermission("T", "permission:r1", "once")).toBe(true);
+    expect(t.reg.answerPermission("T", t.keyOf(), "once")).toBe(true);
     await expect(answer).resolves.toEqual({ outcome: "selected", optionId: "once" });
     expect(toastSignal?.aborted).toBe(true);
     // The toast answering late changes nothing.
     toast.resolve({ outcome: "selected", optionId: "no" });
     await settle();
-    expect(byKey(t.entries(), "permission:r1")).toMatchObject({ outcome: { outcome: "selected", optionId: "once" } });
+    expect(t.card()).toMatchObject({ outcome: { outcome: "selected", optionId: "once" } });
     expect(t.reg.broker.pendingIn("T")).toBe(0);
   });
 
@@ -59,7 +63,7 @@ describe("interaction broker", () => {
       outcome: "selected",
       optionId: "no",
     });
-    expect(byKey(t.entries(), "permission:r1")).toMatchObject({ outcome: { outcome: "selected", optionId: "no" } });
+    expect(t.card()).toMatchObject({ outcome: { outcome: "selected", optionId: "no" } });
   });
 
   it("dismisses the card as cancelled when the request is aborted", async () => {
@@ -68,15 +72,29 @@ describe("interaction broker", () => {
     const answer = t.reg.handlers.requestPermission(t.ask(), abort.signal);
     abort.abort();
     await expect(answer).resolves.toEqual({ outcome: "cancelled" });
-    expect(byKey(t.entries(), "permission:r1")).toMatchObject({ outcome: { outcome: "cancelled" } });
-    expect(t.reg.answerPermission("T", "permission:r1", "once")).toBe(false);
+    expect(t.card()).toMatchObject({ outcome: { outcome: "cancelled" } });
+    expect(t.reg.answerPermission("T", t.keyOf(), "once")).toBe(false);
+  });
+
+  it("keeps an answered card when a resumed agent reuses its request id", async () => {
+    const t = await open();
+    const first = t.reg.handlers.requestPermission(t.ask("0"), new AbortController().signal);
+    t.reg.answerPermission("T", t.keyOf("0"), "once");
+    await first;
+    t.client.emit({ t: "message.chunk", sessionId: t.sessionId, kind: "agent", messageId: "later", block: { type: "text", text: "done" } });
+    const client = new FakeClient();
+    await t.reg.resume("T", client, { agentId: "a", cwd: "/w", mcpServers: [], sessionId: t.sessionId, replay: false });
+    void t.reg.handlers.requestPermission(t.ask("0"), new AbortController().signal);
+    const cards = t.entries().filter((e) => e.kind === "permission");
+    expect(t.entries().map((e) => e.kind)).toEqual(["permission", "agent_message", "permission"]);
+    expect(cards.map((c) => c.kind === "permission" && c.outcome)).toEqual([{ outcome: "selected", optionId: "once" }, undefined]);
   });
 
   it("routes a subagent's request to the parent's thread", async () => {
     const t = await open();
     t.client.emit({ t: "subagent", parentSessionId: t.sessionId, childSessionId: "kid", patch: { title: "Helper" } });
     const answer = t.reg.handlers.requestPermission(t.ask("r9", "kid"), new AbortController().signal);
-    expect(byKey(t.entries(), "permission@kid:r9")).toMatchObject({ kind: "permission", sessionId: "kid" });
+    expect(t.card("r9")).toMatchObject({ kind: "permission", sessionId: "kid", key: expect.stringMatching(/^permission@kid:/) });
     expect(t.reg.broker.pendingIn("T")).toBe(1);
     expect(t.reg.respondNewest("T", "approve")).toBe(true);
     await expect(answer).resolves.toEqual({ outcome: "selected", optionId: "once" });
@@ -97,7 +115,7 @@ describe("interaction broker", () => {
     const t = await open({ settings: () => ({ autoApprove: "never", allowedCommands: ["npm test"] }) });
     const req: PermissionAsk = { ...t.ask(), subject: { type: "command", command: "npm test", cwd: "/w" } };
     await expect(t.reg.handlers.requestPermission(req, new AbortController().signal)).resolves.toEqual({ outcome: "selected", optionId: "once" });
-    expect(byKey(t.entries(), "permission:r1")).toBeUndefined();
+    expect(t.card()).toBeUndefined();
   });
 
   it("dismisses pending cards when the turn is cancelled", async () => {
@@ -118,7 +136,7 @@ describe("interaction broker", () => {
     expect(t.reg.activity()).toEqual([expect.objectContaining({ threadId: "T", state: "needs_input" })]);
     t.client.emit({ t: "elicitation.complete", elicitationId: "el" });
     await expect(url).resolves.toEqual({ action: "accept" });
-    expect(byKey(t.entries(), "elicitation:e1")).toMatchObject({ outcome: "completed" });
+    expect(t.card("e1")).toMatchObject({ outcome: "completed" });
 
     await expect(
       t.reg.handlers.elicit(
@@ -134,8 +152,8 @@ describe("interaction broker", () => {
       { requestId: "f", sessionId: t.sessionId, message: "Name?", mode: "form", schema: { type: "object", properties: { name: { type: "string" } } } },
       new AbortController().signal,
     );
-    expect(t.reg.answerElicitation("T", "elicitation:f", { action: "accept", content: { name: "x" } })).toBe(true);
+    expect(t.reg.answerElicitation("T", t.keyOf("f"), { action: "accept", content: { name: "x" } })).toBe(true);
     await expect(form).resolves.toEqual({ action: "accept", content: { name: "x" } });
-    expect(byKey(t.entries(), "elicitation:f")).toMatchObject({ outcome: "accepted" });
+    expect(t.card("f")).toMatchObject({ outcome: "accepted" });
   });
 });

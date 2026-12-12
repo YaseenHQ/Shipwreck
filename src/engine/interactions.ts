@@ -9,6 +9,9 @@
  * - Requests from a child session show in the parent's thread.
  * - Pending cards are counted per thread, so "does this thread need input"
  *   is O(1).
+ * - Card keys are minted fresh: a requestId is unique per client only, and a
+ *   restarted or resumed agent counts from 0 again, so keying cards by it
+ *   would overwrite older cards in the thread.
  */
 
 import type {
@@ -36,6 +39,8 @@ export interface InteractionOptions {
   policy: PermissionPolicy;
   settings: () => PolicySettings;
   now: () => number;
+  /** Unique across runs: card keys are built from it. */
+  newId: () => string;
   /**
    * Shows a notification for a permission card that is already in the
    * transcript. It races the card; an undefined answer means "no answer here".
@@ -48,6 +53,7 @@ interface Pending {
   threadId: string;
   key: EntryKey;
   sessionId: string;
+  requestId: string;
   seq: number;
   kind: "permission" | "elicitation";
   options: PermissionOption[];
@@ -99,7 +105,7 @@ export class InteractionBroker {
     const auto = this.o.policy.decide(req, this.o.settings(), route.sessionIds);
     if (auto) return Promise.resolve(auto);
 
-    const key = entryKey("permission", req.requestId, route.child);
+    const key = this.cardKey("permission", req.requestId, route.child);
     const subject =
       req.subject?.type === "command" ? { ...req.subject, command: revealInvisible(req.subject.command) } : req.subject;
     const entry: Entry = {
@@ -118,7 +124,7 @@ export class InteractionBroker {
     return new Promise<PermissionAnswer>((resolve) => {
       const mirrorAbort = new AbortController();
       const id = this.register(
-        { threadId: route.threadId, key, sessionId: req.sessionId, kind: "permission", options: req.options },
+        { threadId: route.threadId, key, sessionId: req.sessionId, requestId: req.requestId, kind: "permission", options: req.options },
         entry,
         (answer) => {
           const a = answer as PermissionAnswer;
@@ -144,7 +150,7 @@ export class InteractionBroker {
     if (!route) return Promise.resolve({ action: "cancel" });
     if (req.mode === "url" && !isWebUrl(req.url)) return Promise.resolve({ action: "decline" });
 
-    const key = entryKey("elicitation", req.requestId, route.child);
+    const key = this.cardKey("elicitation", req.requestId, route.child);
     const entry: Entry = {
       key,
       kind: "elicitation",
@@ -158,7 +164,7 @@ export class InteractionBroker {
     if (req.mode === "url") this.urlCards.set(req.elicitationId, { threadId: route.threadId, key });
     return new Promise<ElicitationAnswer>((resolve) => {
       const id = this.register(
-        { threadId: route.threadId, key, sessionId: req.sessionId!, kind: "elicitation", options: [] },
+        { threadId: route.threadId, key, sessionId: req.sessionId!, requestId: req.requestId, kind: "elicitation", options: [] },
         entry,
         (answer, outcome) => {
           const a = answer as ElicitationAnswer;
@@ -233,11 +239,18 @@ export class InteractionBroker {
     return `${threadId}\n${key}`;
   }
 
+  private cardKey(kind: "permission" | "elicitation", requestId: string, child?: string): EntryKey {
+    return entryKey(kind, `${requestId}.${this.o.newId()}`, child);
+  }
+
   private register(p: Omit<Pending, "seq" | "settle">, entry: Entry, done: Pending["settle"]): string {
     const id = this.id(p.threadId, p.key);
-    // A request id reused while its card is pending: the older request is superseded.
-    const old = this.pending.get(id);
-    if (old) this.settle(id, old.kind === "permission" ? { outcome: "cancelled" } : { action: "cancel" });
+    // A request id reused by the same session while its card is pending: the older request is superseded.
+    for (const [oldId, old] of [...this.pending]) {
+      if (old.sessionId === p.sessionId && old.requestId === p.requestId && old.kind === p.kind) {
+        this.settle(oldId, old.kind === "permission" ? { outcome: "cancelled" } : { action: "cancel" });
+      }
+    }
     this.o.sink.upsert(p.threadId, entry);
     this.pending.set(id, { ...p, seq: ++this.seq, settle: done });
     this.perThread.set(p.threadId, (this.perThread.get(p.threadId) ?? 0) + 1);
