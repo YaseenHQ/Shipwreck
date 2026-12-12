@@ -15,3 +15,8 @@ replaces; nothing here is removed before its replacement is wired.
 | `shipwreck.codeLens.todo` setting (still read by `src/editorIntegration.ts`) | `shipwreck.todoCodeLens` (default off) | WP0 |
 | `"when": "false"` Command Palette entries for the commands declared in 0.2.0 | the commands' registrations | WP0 |
 | Webview bundle `format: "iife"` in `esbuild.js` | `format: "esm"` with `splitting: true`, together with `type="module"` on the script tag and the CSP in `src/host/html.ts`, and the preview harness | WP0 |
+| `src/chatProvider.ts` (`ChatController`, `ChatViewProvider`, `openChatPanel`, `webviewHtml`) and its construction in `src/extension.ts` | `src/host/controller.ts`, `viewHub.ts`, `director.ts`, `hostState.ts`, `html.ts`, plus panels and wiring in Phase C | WP7 |
+| `connectToken` generation checks in `src/chatProvider.ts` | `Director` in `src/host/director.ts`: the newest context command wins, each with an AbortSignal | WP7 |
+| The `ready` message, answered with a full snapshot broadcast to every view | `hello`, answered with one `init` to that view (`ViewHub`) | WP7 |
+| `scripts/lifecycle-check.js`, `scripts/lifecycle-stdio-check.js` (private-field assertions) | `test/host/session-flow.test.ts` at the public boundary, with `director.test.ts` and `viewHub.test.ts` | WP7 |
+| `applyLegacy` and the 0.1.x actions of `FakeChatView` in `test/host/fakes/` | a fold over `HostMsg` and `ViewMsg` actions, so `session-flow.test.ts` runs unchanged against the new host | WP7 |
