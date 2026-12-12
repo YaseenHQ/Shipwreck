@@ -50,18 +50,18 @@ export class V2Adapter {
     request: v2.InitializeRequest,
     response: Record<string, unknown>,
   ): Promise<void> {
-    let inbound!: ReadableStreamDefaultController<v2.AnyWireMessage>;
-    const readable = new ReadableStream<v2.AnyWireMessage>({
+    let inbound!: ReadableStreamDefaultController<v2.AnyMessage>;
+    const readable = new ReadableStream<v2.AnyMessage>({
       start: (c) => {
         inbound = c;
       },
     });
     const writer = stream.writable.getWriter();
-    const writable = new WritableStream<v2.AnyWireMessage>({
+    const writable = new WritableStream<v2.AnyMessage>({
       write: (m) => {
         const msg = m as { method?: string; id?: v2.JsonRpcId };
         if (msg.method === "initialize" && msg.id !== undefined) {
-          inbound.enqueue({ jsonrpc: "2.0", id: msg.id, result: response } as v2.AnyWireMessage);
+          inbound.enqueue({ jsonrpc: "2.0", id: msg.id, result: response } as v2.AnyMessage);
           return;
         }
         return writer.write(m as acp.AnyMessage);
@@ -99,7 +99,7 @@ export class V2Adapter {
     void stream.readable
       .pipeTo(
         new WritableStream({
-          write: (m) => inbound.enqueue(m as v2.AnyWireMessage),
+          write: (m) => inbound.enqueue(m as v2.AnyMessage),
           close: () => inbound.close(),
         }),
       )
