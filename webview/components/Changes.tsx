@@ -1,10 +1,9 @@
 import React, { memo, useMemo, useState } from "react";
-import type { ChangedFile, ChatEntry, WorkspaceInfo } from "../../src/types";
-import { post } from "../store";
-import { useStoreSlice } from "../useStoreSlice";
+import type { ChangedFile } from "../../src/protocol/domain";
+import type { WorkspaceInfo } from "../../src/types";
+import type { EntryOf } from "../model";
+import { post, useStore } from "../store";
 import { IconFile, IconUndo } from "../icons";
-
-type ChangesEntry = Extract<ChatEntry, { kind: "changes" }>;
 
 const VISIBLE = 6;
 
@@ -13,7 +12,7 @@ function norm(p: string): string {
 }
 
 /** Basename plus its directory, relative to the workspace folder holding it. */
-function splitPath(path: string, workspace?: WorkspaceInfo): { name: string; dir: string } {
+export function splitPath(path: string, workspace?: WorkspaceInfo): { name: string; dir: string } {
   const p = norm(path);
   const cut = p.lastIndexOf("/");
   const name = cut >= 0 ? p.slice(cut + 1) : p;
@@ -41,23 +40,16 @@ function Stats({ add, del }: { add: number; del: number }): React.JSX.Element {
   );
 }
 
-function ChangeRow({
-  entryId,
-  file,
-  reverted,
-  workspace,
-}: {
-  entryId: string;
-  file: ChangedFile;
-  reverted: boolean;
-  workspace?: WorkspaceInfo;
-}): React.JSX.Element {
+const BADGE: Partial<Record<ChangedFile["operation"], string>> = { add: "new", delete: "deleted", move: "moved", copy: "copied" };
+
+function ChangeRow({ entryId, file, workspace }: { entryId: string; file: ChangedFile; workspace?: WorkspaceInfo }): React.JSX.Element {
   const { name, dir } = splitPath(file.path, workspace);
+  const settled = file.state === "reverted" || file.state === "kept";
   return (
-    <li className={`changes-row${reverted ? " reverted" : ""}`}>
+    <li className={`changes-row${file.state === "reverted" ? " reverted" : ""}${file.attribution === "other" ? " other" : ""}`}>
       <button
         className="changes-file"
-        title={file.path}
+        title={file.attribution === "other" ? `${file.path}\nChanged during this turn, not by this agent` : file.path}
         onClick={() => post({ type: "reviewChanges", entryId, path: file.path })}
       >
         <span className="row-ic">
@@ -68,11 +60,16 @@ function ChangeRow({
           <span className="changes-name">{name}</span>
           {dir && <span className="changes-dir">{dir}</span>}
         </span>
-        {file.created && <span className="changes-badge">new</span>}
+        {BADGE[file.operation] && <span className="changes-badge">{BADGE[file.operation]}</span>}
+        {file.binary && <span className="changes-badge">binary</span>}
         <span className="row-fill" />
-        {reverted || file.kept ? <span className="changes-undone">{reverted ? "Undone" : "Kept"}</span> : <Stats add={file.add} del={file.del} />}
+        {settled ? (
+          <span className="changes-undone">{file.state === "reverted" ? "Undone" : "Kept"}</span>
+        ) : (
+          <Stats add={file.add} del={file.del} />
+        )}
       </button>
-      {!reverted && !file.kept && (
+      {!settled && file.attribution !== "other" && (
         <button
           className="changes-undo"
           title="Undo changes"
@@ -86,26 +83,16 @@ function ChangeRow({
   );
 }
 
-export const ChangesCard = memo(function ChangesCard({
-  entry,
-}: {
-  entry: ChangesEntry;
-}): React.JSX.Element {
-  const { workspace } = useStoreSlice((s) => ({ workspace: s.workspace }));
+export const ChangesCard = memo(function ChangesCard({ entry }: { entry: EntryOf<"changes"> }): React.JSX.Element {
+  const { workspace } = useStore("workspace");
   const [all, setAll] = useState(false);
-  const reverted = useMemo(() => new Set(entry.reverted ?? []), [entry.reverted]);
-  const totals = useMemo(
-    () =>
-      entry.files.reduce(
-        (t, f) => ({ add: t.add + f.add, del: t.del + f.del }),
-        { add: 0, del: 0 },
-      ),
-    [entry.files],
-  );
-  const count = entry.files.length;
-  const allReverted = entry.files.every((f) => reverted.has(f.path) || f.kept);
-  const shown = all ? entry.files : entry.files.slice(0, VISIBLE);
-  const title = `${count} ${count === 1 ? "file" : "files"} changed`;
+  const mine = useMemo(() => entry.files.filter((f) => f.attribution !== "other"), [entry.files]);
+  const others = entry.files.length - mine.length;
+  const totals = useMemo(() => mine.reduce((t, f) => ({ add: t.add + f.add, del: t.del + f.del }), { add: 0, del: 0 }), [mine]);
+  const count = mine.length;
+  const allSettled = mine.every((f) => f.state === "reverted" || f.state === "kept");
+  const files = all ? entry.files : entry.files.slice(0, VISIBLE);
+  const title = `${count} ${count === 1 ? "file" : "files"} changed${others ? ` · ${others} other` : ""}`;
 
   return (
     <div className="changes" role="group" aria-label={title}>
@@ -113,35 +100,23 @@ export const ChangesCard = memo(function ChangesCard({
         <span className="changes-title">{title}</span>
         <Stats add={totals.add} del={totals.del} />
         <span className="row-fill" />
-        <button
-          className="changes-btn"
-          onClick={() => post({ type: "reviewChanges", entryId: entry.id })}
-        >
+        <button className="changes-btn" onClick={() => post({ type: "reviewChanges", entryId: entry.key })}>
           Review
         </button>
-        {!allReverted && (
-          <button
-            className="changes-btn"
-            onClick={() => post({ type: "revertChanges", entryId: entry.id })}
-          >
+        {!allSettled && (
+          <button className="changes-btn" onClick={() => post({ type: "revertChanges", entryId: entry.key })}>
             Undo
           </button>
         )}
       </div>
       <ul className="changes-list">
-        {shown.map((f) => (
-          <ChangeRow
-            key={f.path}
-            entryId={entry.id}
-            file={f}
-            reverted={reverted.has(f.path)}
-            workspace={workspace}
-          />
+        {files.map((f) => (
+          <ChangeRow key={f.path} entryId={entry.key} file={f} workspace={workspace} />
         ))}
       </ul>
-      {count > VISIBLE && (
+      {entry.files.length > VISIBLE && (
         <button className="changes-more" aria-expanded={all} onClick={() => setAll(!all)}>
-          {all ? "Show less" : `Show ${count - VISIBLE} more`}
+          {all ? "Show less" : `Show ${entry.files.length - VISIBLE} more`}
         </button>
       )}
     </div>

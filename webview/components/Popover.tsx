@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { IconCheck } from "../icons";
 
 /**
@@ -7,6 +7,9 @@ import { IconCheck } from "../icons";
  * `anchor` aligns the popover to its trigger: left edge for triggers in the
  * left half of the composer, right edge for triggers in the right half.
  */
+/* Items inside a menu are menu items; inside a dialog (a picker with a search box) they are plain buttons. */
+const PopoverRole = createContext<"menu" | "dialog">("dialog");
+
 export function Popover({
   onClose,
   className,
@@ -14,7 +17,11 @@ export function Popover({
   returnFocus,
   anchor,
   autoFocusFirst = true,
+  role = "menu",
+  label,
 }: {
+  role?: "menu" | "dialog";
+  label?: string;
   onClose: () => void;
   className?: string;
   children: React.ReactNode;
@@ -98,14 +105,18 @@ export function Popover({
   useEffect(() => () => returnFocusRef.current?.current?.focus(), []);
 
   return (
-    <div ref={ref} className={`popover ${className ?? ""}`}>
-      {children}
+    <div ref={ref} className={`popover ${className ?? ""}`} role={role} aria-label={label}>
+      <PopoverRole.Provider value={role}>{children}</PopoverRole.Provider>
     </div>
   );
 }
 
 export function PopHead({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return <div className="pop-head dim">{children}</div>;
+  return (
+    <div className="pop-head dim" role="presentation">
+      {children}
+    </div>
+  );
 }
 
 export function PopItem({
@@ -126,8 +137,15 @@ export function PopItem({
   danger?: boolean;
   className?: string;
 } & React.ButtonHTMLAttributes<HTMLButtonElement>): React.JSX.Element {
+  const inMenu = useContext(PopoverRole) === "menu";
   return (
-    <button data-popitem className={`pop-item ${danger ? "danger" : ""} ${className ?? ""}`} {...rest}>
+    <button
+      data-popitem
+      className={`pop-item ${danger ? "danger" : ""} ${className ?? ""}`}
+      role={inMenu ? (checked === undefined ? "menuitem" : "menuitemradio") : undefined}
+      aria-checked={inMenu && checked !== undefined ? checked : undefined}
+      {...rest}
+    >
       {icon && <span className="pop-ic">{icon}</span>}
       <span className="pop-text">
         <span className="pop-label">{label}</span>

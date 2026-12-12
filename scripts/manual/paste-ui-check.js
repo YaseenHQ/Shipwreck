@@ -13,7 +13,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log(`ok: ${name
     const page = await browser.newPage({ viewport: { width: 380, height: 820 } });
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
-    await page.goto("file:///" + path.resolve(__dirname, "../preview/harness.html").replace(/\\/g, "/") + "#home");
+    await page.goto("file:///" + path.resolve(__dirname, "../../preview/harness.html").replace(/\\/g, "/") + "#home");
     await page.waitForSelector(".composer textarea");
     await page.waitForFunction(() => !!window.__snapshot);
     await page.waitForTimeout(3100);
@@ -74,7 +74,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log(`ok: ${name
       await page.waitForSelector(".attach-thumb");
       assert.equal(await page.locator(".attach-thumb").evaluate((e) => e.naturalWidth), 64);
       assert.equal(await page.locator(".attach-chip").innerText(), "red-square.png");
-      await page.screenshot({ path: path.resolve(__dirname, "../preview/paste-harness-chip.png") });
+      await page.screenshot({ path: path.resolve(__dirname, "../../preview/paste-harness-chip.png") });
       await page.getByRole("button", { name: "Send", exact: true }).click();
       const m = await lastPrompt();
       assert.equal(m.text, "Existing draft");
@@ -146,7 +146,7 @@ const test = async (name, fn) => { await fn(); passed++; console.log(`ok: ${name
       await page.waitForSelector(".part-image");
       await page.waitForFunction(() => document.querySelector(".part-image").naturalWidth === 64);
       assert.equal(await page.locator(".part-image").evaluate((e) => e.naturalWidth), 64);
-      await page.screenshot({ path: path.resolve(__dirname, "../preview/paste-harness-transcript.png") });
+      await page.screenshot({ path: path.resolve(__dirname, "../../preview/paste-harness-transcript.png") });
     });
     assert.deepEqual(errors, []);
     console.log(`\n${passed} passed, 0 failed`);

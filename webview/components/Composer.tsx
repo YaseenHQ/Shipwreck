@@ -1,13 +1,25 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { post, removeAttachment, removeAttachments, addAttachment, mentionSearch, attachUris, onPromptAck } from "../store";
+import React, { Suspense, lazy, memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  addAttachment,
+  attachUris,
+  isBusy,
+  mentionSearch,
+  onPromptAck,
+  post,
+  removeAttachment,
+  removeAttachments,
+  useBoundThread,
+  useStore,
+} from "../store";
 import type { Attachment, ConfigOptionInfo, ModeInfo, UsageInfo } from "../../src/types";
 import { attachmentError, attachmentFromBytes, attachmentSizeError, imageMimeType } from "../../src/attachments";
 import { getComposerConfig, type PlanToggle } from "../configOptions";
-import { useStoreSlice } from "../useStoreSlice";
 import { ActivityStrip } from "./Activity";
 import { FileContextBadges } from "./FileContextBadges";
 import { AgentLogo } from "./AgentLogo";
-import { ModelPicker, ModelPickerTrigger } from "./ModelPicker";
+import { ModelPickerTrigger } from "./ModelPickerTrigger";
+
+const ModelPicker = lazy(() => import("./ModelPicker.js").then((m) => ({ default: m.ModelPicker })));
 import { Popover, PopHead, PopItem, Tooltip } from "./Popover";
 import { TraitsMenu, TraitsTrigger, optionName } from "./TraitsMenu";
 import {
@@ -126,7 +138,7 @@ function ModeMenu({
   anchor?: React.RefObject<HTMLElement | null>;
 }): React.JSX.Element {
   return (
-    <Popover onClose={onClose} className="pop-list mode-menu" anchor={anchor} returnFocus={anchor}>
+    <Popover onClose={onClose} className="pop-list mode-menu" anchor={anchor} returnFocus={anchor} label="Mode">
       {control && (
         <>
           <PopHead>{control.title}</PopHead>
@@ -189,7 +201,7 @@ function ModeMenu({
 
 /* ---------- composer ---------- */
 
-export function Composer({
+export const Composer = memo(function Composer({
   onBrowse,
   onHistory,
   onThreads,
@@ -214,23 +226,31 @@ export function Composer({
     activeThreadId,
     showCost,
     promptCapabilities,
-  } = useStoreSlice((s) => ({
-    showCost: s.showCost,
-    promptCapabilities: s.promptCapabilities,
-    session: s.session,
-    connection: s.connection,
-    attachments: s.attachments,
-    agents: s.agents,
-    activeAgentId: s.activeAgentId,
-    workspace: s.workspace,
-    pendingAgentId: s.pendingAgentId,
-    editorContext: s.editorContext,
-    editorContextEnabled: s.editorContextEnabled,
-    mentionResults: s.mentionResults,
-    activity: s.activity,
-    threads: s.threads,
-    activeThreadId: s.activeThreadId,
-  }));
+    sessionState,
+    unresponsive,
+    hostProtocol,
+  } = useStore(
+    "showCost",
+    "promptCapabilities",
+    "session",
+    "connection",
+    "attachments",
+    "agents",
+    "activeAgentId",
+    "workspace",
+    "pendingAgentId",
+    "editorContext",
+    "editorContextEnabled",
+    "mentionResults",
+    "activity",
+    "threads",
+    "activeThreadId",
+    "sessionState",
+    "unresponsive",
+    "hostProtocol",
+  );
+  const threadId = useBoundThread();
+  const listId = useId();
   const [text, setText] = useState("");
   const [slashIndex, setSlashIndex] = useState(0);
   const [menu, setMenu] = useState<string | null>(null);
@@ -242,7 +262,9 @@ export function Composer({
   const modelRef = useRef<HTMLButtonElement>(null);
   const modeRef = useRef<HTMLButtonElement>(null);
   const traitsRef = useRef<HTMLButtonElement>(null);
-  const busy = !!session?.busy;
+  const busy = isBusy({ sessionState, unresponsive });
+  // A 0.2.0 host queues prompts sent while the agent works.
+  const canQueue = hostProtocol === 2 && busy;
   const commands = session?.availableCommands ?? [];
   const active = agents.find((a) => a.id === activeAgentId);
   const pendingAgent = pendingAgentId
@@ -495,6 +517,17 @@ export function Composer({
     post({ type: "sendPrompt", text: raw, attachments: sent, requestId });
   };
 
+  /* While the agent works, Enter puts the draft in the host's queue; it is sent when the turn ends. */
+  const queue = () => {
+    const raw = taRef.current?.value ?? text;
+    if (!raw.trim() && !attachments.length) return;
+    post({ type: "queue.add", threadId, text: raw, attachments: attachments.length ? attachments : undefined });
+    setText("");
+    removeAttachments(attachments);
+    setMention(null);
+    requestAnimationFrame(autosize);
+  };
+
   const runSlashItem = (item: NonNullable<typeof slash>["flat"][number]) => {
     if (item.t === "cmd") {
       setText(`/${item.name} `);
@@ -563,8 +596,8 @@ export function Composer({
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      if (busy) return;
-      send();
+      if (canQueue) queue();
+      else if (!busy) send();
     }
   };
 
@@ -593,7 +626,7 @@ export function Composer({
   return (
     <div className="composer" ref={menuRef} onDrop={onDrop} onDragOver={onDragOver}>
       {slash && (
-        <div className="popover slash-menu">
+        <div className="popover slash-menu" role="listbox" id={`${listId}-slash`} aria-label="Commands">
           {slash.groups.map((g) => (
             <React.Fragment key={g.title}>
               <PopHead>{g.title}</PopHead>
@@ -601,6 +634,7 @@ export function Composer({
                 slashItemIndex++;
                 const i = slashItemIndex;
                 const cls = `pop-item ${i === slashIndex ? "active" : ""}`;
+                const opt = { id: `${listId}-s${i}`, role: "option", "aria-selected": i === slashIndex, tabIndex: -1 } as const;
                 const act = (e: React.MouseEvent) => {
                   e.preventDefault();
                   runSlashItem(item);
@@ -608,7 +642,7 @@ export function Composer({
                 };
                 if (item.t === "cmd") {
                   return (
-                    <button key={`c${item.name}`} className={cls} onMouseDown={act}>
+                    <button key={`c${item.name}`} {...opt} className={cls} onMouseDown={act}>
                       <span className="pop-text">
                         <span className="pop-label mono">/{item.name}</span>
                         {item.desc && <span className="pop-desc dim">{item.desc}</span>}
@@ -618,7 +652,7 @@ export function Composer({
                 }
                 if (item.t === "action") {
                   return (
-                    <button key={`a${item.name}`} className={cls} onMouseDown={act}>
+                    <button key={`a${item.name}`} {...opt} className={cls} onMouseDown={act}>
                       <span className="pop-text">
                         <span className="pop-label">{item.name}</span>
                       </span>
@@ -628,11 +662,11 @@ export function Composer({
                 if (item.t === "bool") {
                   const on = !!item.opt.currentValue;
                   return (
-                    <button key={`b${item.opt.id}`} className={cls} onMouseDown={act}>
+                    <button key={`b${item.opt.id}`} {...opt} className={cls} onMouseDown={act}>
                       <span className="pop-text">
                         <span className="pop-label">{item.opt.name}</span>
                       </span>
-                      <span className={`switch ${on ? "on" : ""}`} role="switch" aria-checked={on}>
+                      <span className={`switch ${on ? "on" : ""}`} aria-hidden="true">
                         <span className="switch-knob" />
                       </span>
                     </button>
@@ -640,7 +674,7 @@ export function Composer({
                 }
                 if (item.t === "sel") {
                   return (
-                    <button key={`s${item.opt.id}`} className={cls} onMouseDown={act}>
+                    <button key={`s${item.opt.id}`} {...opt} className={cls} onMouseDown={act}>
                       <span className="pop-text">
                         <span className="pop-label">Switch {item.opt.name}…</span>
                       </span>
@@ -649,7 +683,7 @@ export function Composer({
                   );
                 }
                 return (
-                  <button key="mode" className={cls} onMouseDown={act}>
+                  <button key="mode" {...opt} className={cls} onMouseDown={act}>
                     <span className="pop-text">
                       <span className="pop-label">Switch mode…</span>
                     </span>
@@ -665,7 +699,7 @@ export function Composer({
       )}
 
       {menu === "plus" && (
-        <Popover onClose={() => setMenu(null)} className="pop-list" anchor={plusRef} returnFocus={plusRef}>
+        <Popover onClose={() => setMenu(null)} className="pop-list" anchor={plusRef} returnFocus={plusRef} label="Add context">
           <PopItem
             icon={<IconPaperclip size={14} />}
             label="Attach files…"
@@ -686,11 +720,9 @@ export function Composer({
       )}
 
       {menu === "model" && (
-        <ModelPicker
-          anchor={modelRef}
-          onClose={closeMenu}
-          onBrowse={onBrowse}
-        />
+        <Suspense fallback={null}>
+          <ModelPicker anchor={modelRef} onClose={closeMenu} onBrowse={onBrowse} />
+        </Suspense>
       )}
 
       {menu === "mode" && (mode || plan) && (
@@ -754,12 +786,14 @@ export function Composer({
           </div>
         )}
         {mention && mentionResults.length > 0 && (
-          <div className="popover mention-menu" role="listbox" aria-label="Files">
+          <div className="popover mention-menu" role="listbox" id={`${listId}-mention`} aria-label="Files">
             <PopHead>Files</PopHead>
             {mentionResults.slice(0, 10).map((r, i) => (
               <button
                 key={r.uri}
+                id={`${listId}-m${i}`}
                 role="option"
+                tabIndex={-1}
                 aria-selected={i === mentionIndex}
                 className={`pop-item mention-item ${i === mentionIndex ? "active" : ""}`}
                 onMouseDown={(e) => e.preventDefault()}
@@ -790,6 +824,14 @@ export function Composer({
           }
           value={text}
           disabled={disabled}
+          aria-label="Message"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-expanded={!!slash || (!!mention && mentionResults.length > 0)}
+          aria-controls={slash ? `${listId}-slash` : mention && mentionResults.length ? `${listId}-mention` : undefined}
+          aria-activedescendant={
+            slash ? `${listId}-s${slashIndex}` : mention && mentionResults.length ? `${listId}-m${mentionIndex}` : undefined
+          }
           onChange={(e) => {
             setText(e.target.value);
             detectMention(e.target.value, e.target.selectionStart);
@@ -845,6 +887,11 @@ export function Composer({
             />
           </div>
           <div className="composer-foot-right">
+            {canQueue && !!text.trim() && (
+              <button className="send-btn" title="Queue (Enter)" aria-label="Queue message" onClick={queue}>
+                <IconSend size={15} />
+              </button>
+            )}
             {busy ? (
               <button
                 className="send-btn stop"
@@ -865,7 +912,7 @@ export function Composer({
       <ContextLine workspace={workspace} usage={session?.usage} showCost={showCost} onThreads={onThreads} />
     </div>
   );
-}
+});
 
 function ContextLine({
   workspace,
