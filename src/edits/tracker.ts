@@ -99,6 +99,8 @@ export class EditTracker implements ChangeTrackerPort {
   /** Stores being created, by root, so concurrent callers share one. */
   private readonly creating = new Map<string, Promise<RootStore | undefined>>();
   private readonly refreshTimers = new Map<RootStore, NodeJS.Timeout>();
+  /** Records being saved with their refs. */
+  private readonly saving = new Set<Promise<void>>();
   private readonly agentWrites = new Map<string, number>();
   private readonly io: FileIo;
   private maintenanceTimer?: NodeJS.Timeout;
@@ -367,7 +369,9 @@ export class EditTracker implements ChangeTrackerPort {
     if (!files.length) return [];
     const rec: TurnRecord = { turnId: t.turnId, sessionId: t.sessionId, ts: Date.now(), files };
     const threadId = this.threadOf(t.sessionId);
-    void this.persist(threadId, rec).catch((e) => console.warn("[shipwreck] could not save turn changes", e));
+    const saving = this.persist(threadId, rec).catch((e) => console.warn("[shipwreck] could not save turn changes", e));
+    this.saving.add(saving);
+    void saving.then(() => this.saving.delete(saving));
     return toChangedFiles(files);
   }
 
@@ -375,7 +379,8 @@ export class EditTracker implements ChangeTrackerPort {
   private async persist(threadId: string, rec: TurnRecord): Promise<void> {
     const added = this.records.add(threadId, rec);
     await this.writeRefs(threadId, rec);
-    for (const d of await added) await this.dropRefs(threadId, d);
+    const dropped = await added;
+    if (dropped.length) await this.dropRefs(threadId, dropped);
   }
 
   /* ---------- review, Undo, Redo, keep ---------- */
@@ -550,9 +555,12 @@ export class EditTracker implements ChangeTrackerPort {
 
   /* ---------- refs and maintenance ---------- */
 
+  private refName(threadId: string, turnId: string): string {
+    return `refs/shipwreck/records/${safeName(threadId)}/${safeName(turnId)}`;
+  }
+
   private refFile(root: string, threadId: string, turnId: string): string {
-    const s = this.storeByRoot(root)!;
-    return path.join(s.gitDir, "refs", "shipwreck", "records", safeName(threadId), safeName(turnId));
+    return path.join(this.storeByRoot(root)!.gitDir, ...this.refName(threadId, turnId).split("/"));
   }
 
   /** One ref per record and folder, so maintenance never prunes a before- or after-image still in use. */
@@ -574,16 +582,34 @@ export class EditTracker implements ChangeTrackerPort {
     }
   }
 
-  private async dropRefs(threadId: string, rec: TurnRecord): Promise<void> {
-    for (const root of new Set(rec.files.map((f) => f.root).filter((r): r is string => !!r))) {
-      await fsp.rm(this.refFile(root, threadId, rec.turnId), { force: true });
+  /**
+   * Deletes record refs through git: maintenance's `gc` moves refs into
+   * `packed-refs`, where removing the loose file would leave them.
+   */
+  private async dropRefs(threadId: string, recs: TurnRecord[]): Promise<void> {
+    const byRoot = new Map<string, Set<string>>();
+    for (const rec of recs) {
+      for (const f of rec.files) {
+        if (!f.root) continue;
+        const refs = byRoot.get(f.root) ?? new Set<string>();
+        refs.add(this.refName(threadId, rec.turnId));
+        byRoot.set(f.root, refs);
+      }
+    }
+    for (const [root, refs] of byRoot) {
+      const s = this.storeByRoot(root)!;
+      const input = Buffer.from([...refs].map((r) => `delete ${r}\n`).join(""));
+      try {
+        await this.git.run(["update-ref", "--stdin"], { cwd: s.dir, env: cleanGitEnv({ GIT_DIR: s.gitDir }), input });
+      } catch (e) {
+        console.warn("[shipwreck] could not drop change records' refs", e instanceof Error ? e.message : e);
+      }
     }
   }
 
   /** Deletes the thread's change records; their blobs go at the next maintenance. */
   async deleteThread(threadId: string): Promise<void> {
-    const recs = await this.records.deleteThread(threadId);
-    for (const r of recs) await this.dropRefs(threadId, r);
+    await this.dropRefs(threadId, await this.records.deleteThread(threadId));
     for (const [s, t] of this.threads) if (t === threadId) this.threads.delete(s);
   }
 
@@ -616,6 +642,7 @@ export class EditTracker implements ChangeTrackerPort {
 
   /** Waits for records and stored file versions to reach the disk. */
   async flush(): Promise<void> {
+    await Promise.all(this.saving);
     await this.records.flush();
     await Promise.all([...this.stores.map((s) => s.flush()), this.outside.flush()]);
   }

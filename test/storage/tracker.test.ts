@@ -3,7 +3,7 @@ import * as path from "path";
 import { afterEach, describe, expect, it } from "vitest";
 import { diskIo, EditTracker, type FileIo } from "../../src/edits/tracker";
 import { ManualWatchSource } from "../../src/edits/watcher";
-import { findGit, makeRepo, read, tempDir, write } from "./repo";
+import { findGit, git, makeRepo, read, tempDir, write } from "./repo";
 
 const open: EditTracker[] = [];
 afterEach(() => {
@@ -174,6 +174,26 @@ describe("change tracking", () => {
     expect(read(repo, "doc.txt")).toBe(lines.map((l, i) => (i === 25 ? "line 25 typed, not saved" : l)).join("\n") + "\n");
     expect(read(repo, "clash.txt")).toBe("c2 by the agent\n");
     expect(buffers.get(clash)).toBe("c3 typed over the agent's line\n");
+  });
+
+  it("releases a deleted thread's records after maintenance packed their refs", async () => {
+    const repo = makeRepo({ "a.txt": "a1\n" });
+    const { t, watch, baseDir } = tracker();
+    t.bindThread("s", "thread");
+    for (const body of ["a2\n", "a3\n"]) {
+      const fence = await t.begin("s", [repo]);
+      const a = write(repo, "a.txt", body);
+      watch.fire(a);
+      await t.finish("s", fence.turnId);
+    }
+    await t.flush();
+    const [store] = fs.readdirSync(path.join(baseDir, "stores"));
+    const refs = () => git(path.join(baseDir, "stores", store, "git"), "for-each-ref", "refs/shipwreck/records").trim().split("\n").filter(Boolean);
+    expect(refs()).toHaveLength(2);
+
+    await t.maintain();
+    await t.deleteThread("thread");
+    expect(refs()).toEqual([]);
   });
 
   it("restores CRLF and mixed line endings byte for byte, from a fresh instance", async () => {
