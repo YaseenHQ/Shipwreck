@@ -192,6 +192,9 @@ const ok = (cond, name) => {
     ok(!c.connected, "failed generation leaves connection down");
   }
 
+  // 6b-6d run with v2 turned off explicitly (v2 is the default).
+  globalThis.__acpShimConfig = { acpV2: false };
+
   // 6b. Agent answering an unsupported protocol version is rejected.
   {
     const d = delegate();

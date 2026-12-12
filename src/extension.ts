@@ -132,10 +132,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
   );
 
   registerEditorIntegration(context, controller);
+  // Nothing is spawned at activation: the agent starts when a chat view opens.
   await Promise.all([registry.init(), icons.init(), controller.init()]);
-  if (vscode.workspace.getConfiguration("shipwreck").get<boolean>("prewarm", true)) {
-    controller.prewarm();
-  }
 }
 
 async function pickAgent(

@@ -522,9 +522,9 @@
           },
           "shipwreck.acpV2": {
             "type": "boolean",
-            "default": false,
+            "default": true,
             "order": 7,
-            "description": "Use the draft ACP v2 protocol with agents that support it. Agents that only speak v1 keep using v1. Applies when an agent next starts."
+            "description": "Use ACP v2 with agents that support it. Agents that only speak v1 fall back to v1. Applies when an agent next starts."
           },
           "shipwreck.ide.mcpTransport": {
             "type": "string",

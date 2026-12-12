@@ -1,4 +1,4 @@
-import { ChildProcess, spawn } from "child_process";
+import { ChildProcess, spawn, spawnSync } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -91,14 +91,22 @@ export function spawnProcess(
   });
 }
 
-/** Kill a process and (on Windows) its whole tree. */
+const TASKKILL = process.platform === "win32"
+  ? `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`
+  : undefined;
+
+/** Kill a process and (on Windows) its whole tree. The tree is walked while the
+ *  root is still alive: killing the root first orphans every descendant, so
+ *  taskkill /T would find nothing. Synchronous so it also completes during
+ *  extension-host shutdown. */
 export function killProcessTree(child: ChildProcess): void {
+  if (child.exitCode !== null || child.signalCode !== null) return;
   try {
-    const taskkill = process.platform === "win32" ? findOnPath("taskkill") : undefined;
-    if (taskkill && child.pid) {
-      spawn(taskkill, ["/pid", String(child.pid), "/t", "/f"], {
+    if (TASKKILL && child.pid) {
+      spawnSync(TASKKILL, ["/pid", String(child.pid), "/t", "/f"], {
         stdio: "ignore",
         windowsHide: true,
+        timeout: 5000,
       });
     }
     child.kill("SIGKILL");

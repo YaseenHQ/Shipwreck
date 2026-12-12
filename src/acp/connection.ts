@@ -45,7 +45,7 @@ interface Wire {
 type InitMode = "v1" | "negotiate";
 
 const v2Enabled = (): boolean =>
-  vscode.workspace.getConfiguration("shipwreck").get<boolean>("acpV2", false);
+  vscode.workspace.getConfiguration("shipwreck").get<boolean>("acpV2", true);
 
 export class AgentConnection implements vscode.Disposable {
   private proc: ChildProcess | undefined;
