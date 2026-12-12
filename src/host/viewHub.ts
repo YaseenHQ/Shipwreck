@@ -3,7 +3,8 @@
  * view with an id, bound to one thread.
  *
  * - A view gets nothing until it says `hello`; it then gets one `init`, sent
- *   to it alone, and only deltas afterwards.
+ *   to it alone, and only deltas afterwards. The one exception: a view
+ *   unbound from its thread gets a new `init` with no `tx`.
  * - Transcript ops and slice patches are batched once per frame. Ops go to
  *   the views bound to their thread with a per-thread `rev`; patches are
  *   coalesced per view and slice, each with the view's next `seq`.
@@ -139,7 +140,12 @@ export class ViewHub implements Disposable {
     return { dispose: () => void this.visibilityListeners.delete(cb) };
   }
 
-  /** Point a view at another thread (the sidebar following focus). A joined view gets that thread's entries and slices. */
+  /**
+   * Point a view at another thread (the sidebar following focus). A joined
+   * view gets that thread's entries and slices. Unbinding (new chat) has no
+   * thread to reset to, so the view gets a fresh `init` without `tx`, which
+   * clears its transcript.
+   */
   bind(viewId: string, threadId: string | undefined): void {
     const v = this.views.get(viewId);
     if (!v || v.threadId === threadId) return;
@@ -148,9 +154,13 @@ export class ViewHub implements Disposable {
     v.threadId = threadId;
     this.fireVisibility();
     if (!v.joined) return;
+    if (!threadId) {
+      this.join(v);
+      return;
+    }
     const state = this.source.state(threadId);
     for (const slice of THREAD_SLICES) this.send(v, this.statePatch(v, slice, state[slice]));
-    if (threadId) this.send(v, this.reset(threadId));
+    this.send(v, this.reset(threadId));
   }
 
   /* ---------- outbound ---------- */

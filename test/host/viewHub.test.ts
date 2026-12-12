@@ -55,15 +55,19 @@ class Source implements HubSource {
 /** A webview: records what it got and folds the transcript the way a client must. */
 class View {
   readonly got: AnyHostMsg[] = [];
+  thread: string | undefined;
   entries: Entry[] = [];
   rev = -1;
   gaps = 0;
   post = async (m: AnyHostMsg) => {
     this.got.push(m);
     const msg = m as HostMsg;
-    if (msg.type === "init" && msg.tx) [this.entries, this.rev] = [msg.tx.entries, msg.tx.rev];
-    if (msg.type === "tx.reset") [this.entries, this.rev] = [msg.entries, msg.rev];
+    if (msg.type === "init") {
+      [this.thread, this.entries, this.rev] = [msg.tx?.threadId, msg.tx?.entries ?? [], msg.tx?.rev ?? -1];
+    }
+    if (msg.type === "tx.reset") [this.thread, this.entries, this.rev] = [msg.threadId, msg.entries, msg.rev];
     if (msg.type === "tx.ops") {
+      if (msg.threadId !== this.thread) return true;
       if (msg.rev !== this.rev + 1) this.gaps++;
       this.rev = msg.rev;
       this.entries = applyOps(this.entries, msg.ops);
@@ -127,7 +131,7 @@ describe("ViewHub", () => {
     expect(one.entries).toEqual(source.tail("t1").entries);
   });
 
-  it("delivers every op exactly once to every view, whenever it joins or switches thread", async () => {
+  it("delivers every op exactly once to every view, whenever it joins, switches or leaves its thread", async () => {
     type Step =
       | { k: "emit"; thread: number; fresh: boolean; text: string }
       | { k: "frame" }
@@ -138,7 +142,8 @@ describe("ViewHub", () => {
       fc.record({ k: fc.constant("emit" as const), thread: fc.nat(1), fresh: fc.boolean(), text: fc.string({ maxLength: 3 }) }),
       fc.constant({ k: "frame" as const }),
       fc.record({ k: fc.constant("join" as const), view: fc.nat(2) }),
-      fc.record({ k: fc.constant("bind" as const), view: fc.nat(2), thread: fc.nat(1) }),
+      // thread 2 is no thread: the sidebar after "new chat".
+      fc.record({ k: fc.constant("bind" as const), view: fc.nat(2), thread: fc.nat(2) }),
       fc.record({ k: fc.constant("resync" as const), view: fc.nat(2) }),
     );
     await fc.assert(
@@ -155,17 +160,18 @@ describe("ViewHub", () => {
             else source.emit(t, [append(keys[keys.length - 1], s.text)]);
           } else if (s.k === "frame") clock.advance(FRAME_MS);
           else if (s.k === "join") await hub.receive(ids[s.view], { type: "hello", protocol: 2, viewId: ids[s.view] });
-          else if (s.k === "bind") hub.bind(ids[s.view], `t${s.thread}`);
+          else if (s.k === "bind") hub.bind(ids[s.view], s.thread < 2 ? `t${s.thread}` : undefined);
           else {
-            const t = hub.list()[s.view].threadId!;
-            await hub.receive(ids[s.view], { type: "tx.resync", threadId: t, fromRev: views[s.view].rev });
+            const t = hub.list()[s.view].threadId;
+            if (t) await hub.receive(ids[s.view], { type: "tx.resync", threadId: t, fromRev: views[s.view].rev });
           }
         }
         clock.advance(FRAME_MS);
         hub.list().forEach((info, i) => {
           if (!info.joined) return expect(views[i].got).toEqual([]);
           expect(views[i].gaps).toBe(0);
-          expect(views[i].entries).toEqual(source.tail(info.threadId!).entries);
+          expect(views[i].thread).toBe(info.threadId);
+          expect(views[i].entries).toEqual(info.threadId ? source.tail(info.threadId).entries : []);
           const seqs = views[i].got.flatMap((m) => ("seq" in m ? [m.seq] : []));
           expect(seqs).toEqual([...seqs].sort((x, y) => x - y));
           expect(new Set(seqs).size).toBe(seqs.length);

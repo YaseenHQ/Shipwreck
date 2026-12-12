@@ -93,6 +93,30 @@ describe("HostController", () => {
     expect(c.state.get("threads").activeThreadId).toBe("t2");
   });
 
+  it("new chat clears the sidebar's transcript, and the old thread's ops no longer reach it", async () => {
+    const { c, sessions, clock, view } = setup();
+    const side = view("sidebar");
+    await side.hello();
+    const p = c.focusThread("t1");
+    await vi.waitFor(() => expect(sessions.opening.has("t1")).toBe(true));
+    sessions.opening.get("t1")!.resolve();
+    await p;
+    await c.focusThread(undefined);
+    sessions.emit("t1", [{ op: "upsert", entry: note("t1:later") }]);
+    clock.advance(FRAME_MS);
+
+    // What the sidebar shows: the last init or reset, plus ops for the thread it was given.
+    let shown: { threadId?: string; entries: Entry[] } = { entries: [] };
+    for (const m of side.got as HostMsg[]) {
+      if (m.type === "init") shown = { threadId: m.tx?.threadId, entries: m.tx?.entries ?? [] };
+      if (m.type === "tx.reset") shown = { threadId: m.threadId, entries: m.entries };
+      if (m.type === "tx.ops" && m.threadId === shown.threadId)
+        shown.entries = [...shown.entries, ...m.ops.flatMap((o) => (o.op === "upsert" ? [o.entry] : []))];
+    }
+    expect(shown).toEqual({ threadId: undefined, entries: [] });
+    expect(c.state.get("threads").activeThreadId).toBeUndefined();
+  });
+
   it("a panel stays on its thread while the sidebar follows focus", async () => {
     const { c, sessions, clock, view } = setup();
     const panel = view("panel", "t9");
