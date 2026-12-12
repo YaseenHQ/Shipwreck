@@ -740,6 +740,7 @@
     "lint": "tsc --noEmit && eslint .",
     "test": "vitest run && node scripts/legacy-tests.js",
     "bench": "node scripts/bench.js",
+    "check-size": "node scripts/check-size.js",
     "package": "node esbuild.js --production && vsce package --no-dependencies"
   },
   "dependencies": {
