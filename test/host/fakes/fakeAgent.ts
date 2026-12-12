@@ -89,6 +89,16 @@ export class FakeAgent {
     return !!this.proc && !this.proc.exited;
   }
 
+  /** The agent process exits on its own; resolves once the exit has been reported and the next task has run. */
+  async crash(code = 1): Promise<void> {
+    const proc = this.proc;
+    if (!proc || proc.exited) return;
+    const closed = new Promise((r) => proc.once("close", r));
+    proc.exit(code);
+    await closed;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
   /** `session/update` notification to the client. */
   update(sessionId: string, update: Params): void {
     this.write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });

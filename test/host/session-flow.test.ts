@@ -9,7 +9,7 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fake } from "../vscode-fake";
-import { AgentError, fakeAgents } from "./fakes/fakeAgent";
+import { AgentError, fakeAgents, type FakeAgent } from "./fakes/fakeAgent";
 import { startLegacyHost, type FakeChatView, type LegacyHost } from "./fakes/legacyHost";
 
 vi.mock("child_process", async (importOriginal) => {
@@ -29,6 +29,10 @@ const lastText = (v: FakeChatView, kind: "user" | "agent") => {
   const e = [...v.screen.transcript].reverse().find((x) => x.kind === kind);
   return e && "text" in e ? e.text : undefined;
 };
+
+/** The agent has sent a response whose result matches. */
+const answered = (a: FakeAgent, match: (result: Record<string, unknown>) => boolean) =>
+  a.wire.some((f) => f.dir === "out" && !!f.result && typeof f.result === "object" && match(f.result as Record<string, unknown>));
 
 async function chatWith(agents: string[], config?: Record<string, unknown>) {
   host = await startLegacyHost({ agents, config });
@@ -121,6 +125,7 @@ describe("session flow (0.1.2 characterization)", () => {
     const second = view.prompt("two");
     await until(() => expect(view.screen.acks[second]?.ok).toBe(false));
     expect(view.screen.acks[first]).toEqual({ ok: true });
+    expect(view.screen.transcript.filter((e) => e.kind === "user")).toHaveLength(1);
     finish();
     await until(() => expect(view.screen.session?.busy).toBe(false));
     expect(fakeAgents.current.get("A").received("session/prompt")).toHaveLength(1);
@@ -198,6 +203,144 @@ describe("session flow (0.1.2 characterization)", () => {
     view.send({ type: "cancel" });
     await until(() => expect(answer).toEqual({ outcome: { outcome: "cancelled" } }));
     await until(() => expect(view.screen.session?.busy).toBe(false));
+  });
+
+  it("re-selecting while the first agent's session is still opening: the newest pick wins", async () => {
+    const { view } = await chatWith(["A", "B"]);
+    const a = fakeAgents.current.get("A");
+    let release!: () => void;
+    a.on("session/new", (_p, agent) => new Promise((r) => (release = () => r({ sessionId: `${agent.name}-s${++agent.sessionCount}` }))));
+    view.send({ type: "selectAgent", agentId: "custom:A" });
+    await until(() => expect(a.received("session/new")).toHaveLength(1));
+    await connected(view, "custom:B");
+
+    // A's late answer changes nothing: B stays selected and gets the next prompt.
+    release();
+    await until(() => expect(answered(a, (r) => r.sessionId === "A-s1")).toBe(true));
+    await completeTurn(view, "B", "hello B");
+    expect(view.screen.activeAgentId).toBe("custom:B");
+    expect(view.screen.session).toMatchObject({ agentId: "custom:B", sessionId: "B-s1" });
+    expect(view.screen.connection.status).toBe("connected");
+    expect(a.received("session/prompt")).toEqual([]);
+  });
+
+  it("a prompt sent while the agent's session is still opening is accepted on that one session", async () => {
+    const { view } = await chatWith(["A"]);
+    const a = fakeAgents.current.get("A");
+    let release!: () => void;
+    a.on("session/new", (_p, agent) => new Promise((r) => (release = () => r({ sessionId: `${agent.name}-s${++agent.sessionCount}` }))));
+    view.send({ type: "selectAgent", agentId: "custom:A" });
+    await until(() => expect(a.received("session/new")).toHaveLength(1));
+    const req = view.prompt("first message");
+    release();
+    await until(() => {
+      expect(view.screen.acks[req]).toEqual({ ok: true });
+      expect(view.screen.session?.busy).toBe(false);
+    });
+    expect(a.received("session/new")).toHaveLength(1);
+    expect(a.received("session/prompt")).toEqual([expect.objectContaining({ sessionId: "A-s1" })]);
+  });
+
+  it("switching agents while a turn runs leaves it running in its own thread and frees the composer", async () => {
+    const { view } = await chatWith(["A", "B"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    let finish!: () => void;
+    a.on("session/prompt", (p, agent) => {
+      return new Promise((r) => {
+        finish = () => {
+          agent.say(String(p.sessionId), "A finished");
+          r({ stopReason: "end_turn" });
+        };
+      });
+    });
+    view.prompt("slow job");
+    await until(() => expect(view.screen.session?.busy).toBe(true));
+    const running = view.screen.activeThreadId!;
+
+    view.send({ type: "selectAgent", agentId: "custom:B" });
+    await until(() => {
+      expect(view.screen.session?.agentId).toBe("custom:B");
+      expect(view.screen.connection.status).toBe("connected");
+    });
+    expect(view.screen.activeThreadId).toBeUndefined();
+    expect(view.screen.session?.busy).toBe(false);
+    expect(view.screen.transcript).toEqual([]);
+    expect(a.running).toBe(true);
+    expect(a.received("session/cancel")).toEqual([]);
+
+    // The turn finishes off screen; its reply lands in its own thread only.
+    finish();
+    await until(() => expect(answered(a, (r) => r.stopReason === "end_turn")).toBe(true));
+    await completeTurn(view, "B", "meanwhile");
+    expect(view.screen.transcript.some((e) => e.kind === "agent" && e.text === "A finished")).toBe(false);
+    view.send({ type: "openThread", threadId: running });
+    await until(() => {
+      expect(view.screen.activeThreadId).toBe(running);
+      expect(lastText(view, "agent")).toBe("A finished");
+    });
+  });
+
+  it("a failed sign-in keeps the thread and refuses prompts; a retry connects and the prompt goes through", async () => {
+    const { view } = await chatWith(["A", "B"]);
+    await connected(view, "custom:A");
+    await completeTurn(view, "A", "seed");
+    const threadId = view.screen.activeThreadId;
+    const b = fakeAgents.current.get("B");
+    let signIns = 0;
+    b.on("session/new", (_p, agent) => {
+      if (signIns < 2) throw new AgentError(-32000, "Authentication required");
+      return { sessionId: `${agent.name}-s${++agent.sessionCount}` };
+    });
+    b.on("authenticate", () => {
+      if (++signIns < 2) throw new AgentError(-32000, "Sign-in refused");
+      return {};
+    });
+
+    view.send({ type: "selectAgent", agentId: "custom:B" });
+    await until(() => expect(view.screen.connection.status).toBe("auth_required"));
+    const before = view.screen.transcript.length;
+    view.send({ type: "authenticate", methodId: "sign-in" });
+    await until(() => expect(b.received("authenticate")).toHaveLength(1));
+    const draft = view.prompt("draft while signed out");
+    await until(() => expect(view.screen.acks[draft]?.ok).toBe(false));
+    expect(view.screen.connection.status).toBe("auth_required");
+    expect(view.screen.activeThreadId).toBe(threadId);
+    expect(view.screen.transcript).toHaveLength(before);
+    expect(b.received("session/prompt")).toEqual([]);
+
+    view.send({ type: "authenticate", methodId: "sign-in" });
+    await until(() => {
+      expect(view.screen.connection.status).toBe("connected");
+      expect(view.screen.session?.agentId).toBe("custom:B");
+    });
+    expect(view.screen.activeThreadId).toBe(threadId);
+    await completeTurn(view, "B", "draft while signed out");
+    expect((b.received("session/prompt")[0].prompt as { text?: string }[]).at(-1)?.text).toBe("draft while signed out");
+    expect(b.spawns).toBe(1);
+  });
+
+  it("an agent that exited is started again when its thread is reopened, and resumes the thread's session", async () => {
+    const { view } = await chatWith(["A", "B"]);
+    await connected(view, "custom:A");
+    await completeTurn(view, "A", "alpha");
+    const alpha = view.screen.activeThreadId!;
+    view.send({ type: "newSession" });
+    await until(() => expect(view.screen.session?.sessionId).toBe("A-s2"));
+    await connected(view, "custom:B");
+
+    const a = fakeAgents.current.get("A");
+    await a.crash();
+    view.send({ type: "openThread", threadId: alpha });
+    await until(() => {
+      expect(view.screen.activeThreadId).toBe(alpha);
+      expect(view.screen.session).toMatchObject({ agentId: "custom:A", sessionId: "A-s1" });
+      expect(view.screen.connection.status).toBe("connected");
+    });
+    expect(a.spawns).toBe(2);
+    expect(a.received("session/resume")).toEqual([expect.objectContaining({ sessionId: "A-s1" })]);
+    expect(view.screen.transcript.filter((e) => e.kind === "user").map((e) => e.kind === "user" && e.text)).toEqual(["alpha"]);
+    await completeTurn(view, "A", "still here");
   });
 
   it("an agent that requires sign-in shows auth_required, and signing in opens the session", async () => {
