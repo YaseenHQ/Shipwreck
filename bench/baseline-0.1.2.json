@@ -1,0 +1,148 @@
+{
+  "version": "0.1.2",
+  "sdk": "1.9.0",
+  "date": "2026-12-12T03:52:55.675Z",
+  "env": {
+    "node": "v24.22.1",
+    "platform": "win32",
+    "arch": "x64",
+    "cpu": "AMD Ryzen 9 5900HX with Radeon Graphics",
+    "cpus": 16
+  },
+  "markdownStreaming": {
+    "docKB": 15.21,
+    "sanitize": "excluded (DOM-bound)",
+    "chunk24": {
+      "renders": 649,
+      "totalMs": 2970.46,
+      "perRenderMs": 4.58,
+      "maxRenderMs": 22.71,
+      "rendersOver16ms": 8
+    },
+    "chunk80": {
+      "renders": 195,
+      "totalMs": 838.85,
+      "perRenderMs": 4.3,
+      "maxRenderMs": 19.95,
+      "rendersOver16ms": 2
+    }
+  },
+  "storeApply1000Chunks": {
+    "entries100": {
+      "chunks": 1000,
+      "totalMs": 0.59,
+      "perChunkUs": 0.59,
+      "rendering": "excluded (store only)"
+    },
+    "entries2000": {
+      "chunks": 1000,
+      "totalMs": 2.18,
+      "perChunkUs": 2.18,
+      "rendering": "excluded (store only)"
+    }
+  },
+  "threads": {
+    "turns50": {
+      "entries": 353,
+      "fileMiB": 9.7,
+      "flushMs": 66.82,
+      "flushAfterOneTurnMs": 49.26,
+      "loadMs": 42.2
+    },
+    "turns200": {
+      "entries": 1409,
+      "fileMiB": 38.79,
+      "flushMs": 207.58,
+      "flushAfterOneTurnMs": 208.33,
+      "loadMs": 143.21
+    },
+    "turns500": {
+      "entries": 3521,
+      "fileMiB": 96.97,
+      "flushMs": 545.5,
+      "flushAfterOneTurnMs": 612.41,
+      "loadMs": 350.64
+    }
+  },
+  "snapshotPerTurn": {
+    "files": 50001,
+    "repoSetupMs": "reused",
+    "firstTakeMs": 1239.85,
+    "steadyTakeMs": 1009.61,
+    "takeAfter20EditsAnd5NewMs": 2018.8,
+    "diffMs": 215.63,
+    "changedFiles": 25,
+    "read20FilesMs": 3982.3,
+    "perTurnMs": 3244.04
+  },
+  "bundles": {
+    "extension.js": {
+      "kb": 713.1,
+      "bundle": "extension",
+      "largest": [
+        {
+          "pkg": "zod",
+          "kb": 443.46
+        },
+        {
+          "pkg": "(own code)",
+          "kb": 159.43
+        },
+        {
+          "pkg": "@agentclientprotocol/sdk",
+          "kb": 98.43
+        },
+        {
+          "pkg": "diff",
+          "kb": 11.17
+        }
+      ]
+    },
+    "ideBridge.js": {
+      "kb": 0.88,
+      "bundle": "bridge",
+      "largest": [
+        {
+          "pkg": "(own code)",
+          "kb": 0.42
+        }
+      ]
+    },
+    "main.webview.js": {
+      "kb": 600.51,
+      "bundle": "webview",
+      "largest": [
+        {
+          "pkg": "highlight.js",
+          "kb": 160.19
+        },
+        {
+          "pkg": "react-dom",
+          "kb": 127.62
+        },
+        {
+          "pkg": "@phosphor-icons/react",
+          "kb": 126.96
+        },
+        {
+          "pkg": "(own code)",
+          "kb": 92.7
+        },
+        {
+          "pkg": "marked",
+          "kb": 38.09
+        }
+      ]
+    },
+    "styles.css": {
+      "kb": 56.8,
+      "bundle": "webview",
+      "largest": [
+        {
+          "pkg": "(own code)",
+          "kb": 56.8
+        }
+      ]
+    }
+  }
+}
