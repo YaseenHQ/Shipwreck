@@ -131,37 +131,11 @@ export function isSafeSegment(value: unknown): value is string {
 
 /* ---------- PATH lookup ---------- */
 
-function envVar(env: NodeJS.ProcessEnv, key: string): string | undefined {
-  if (process.platform !== "win32") return env[key];
-  return Object.entries(env).filter(([k]) => k.toUpperCase() === key).pop()?.[1];
-}
-
 /**
  * An executable's absolute path, searched in absolute PATH folders only, so a
  * workspace that ships its own `node.exe` or `tar.exe` is never picked up.
  */
-export function which(name: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
-  let exts = [""];
-  if (process.platform === "win32") {
-    const pathext = (envVar(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean);
-    const ext = path.extname(name).toUpperCase();
-    if (!ext || !pathext.some((e) => e.toUpperCase() === ext)) exts = pathext;
-  }
-  for (const dir of (envVar(env, "PATH") ?? "").split(path.delimiter)) {
-    if (!dir || !path.isAbsolute(dir)) continue;
-    for (const ext of exts) {
-      const file = path.join(dir, name + ext);
-      try {
-        if (!fs.statSync(file).isFile()) continue;
-        if (process.platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
-        return file;
-      } catch {
-        continue;
-      }
-    }
-  }
-  return undefined;
-}
+export { findOnPath as which } from "../acp/agentProcess";
 
 /** `%SystemRoot%\System32\<exe>` when it exists (Windows only). */
 export function system32(exe: string): string | undefined {
