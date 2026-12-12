@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough, Readable } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { AgentInstaller, INSTALLED_KEY, type InstallRecord } from "../../src/agents/agentInstaller";
+import { AgentInstaller, INSTALLED_KEY, type InstallerOptions, type InstallRecord } from "../../src/agents/agentInstaller";
 import { download, type HttpGet, type HttpResponse } from "../../src/agents/download";
 import { sniffFormat } from "../../src/agents/extract";
 import type { RegistryAgent, RegistryBinaryTarget } from "../../src/agents/registryDoc";
@@ -61,9 +61,9 @@ describe("binary install pipeline", () => {
   });
   afterEach(() => rmSync(root, { recursive: true, force: true }));
 
-  const installer = (get: HttpGet) =>
-    new AgentInstaller({ agentsDir, state, registry: { agent: (id) => catalog.get(id) }, host: LINUX, httpGet: get });
-  const leftovers = () => readdirSync(agentsDir).filter((f) => f !== ".tmp").concat(existsSync(join(agentsDir, ".tmp")) ? readdirSync(join(agentsDir, ".tmp")) : []);
+  const installer = (get: HttpGet, extra: Partial<InstallerOptions> = {}) =>
+    new AgentInstaller({ agentsDir, state, registry: { agent: (id) => catalog.get(id) }, host: LINUX, httpGet: get, ...extra });
+  const leftovers = () => readdirSync(agentsDir).filter((f) => f !== ".tmp" && f !== ".locks").concat(existsSync(join(agentsDir, ".tmp")) ? readdirSync(join(agentsDir, ".tmp")) : []);
 
   it("installs a tar.gz with a top-level folder; the launch command is absolute and inside the install folder", async () => {
     const archive = tarGz([{ name: "pkg-1.0/nb", data: "#!/bin/sh\n", mode: 0o755 }]);
@@ -140,7 +140,7 @@ describe("binary install pipeline", () => {
     const v2 = tarGz([{ name: "nb", data: "v2", mode: 0o755 }]);
     catalog.set("nb", binaryAgent("nb", "1.0.0", { archive: "https://dl.test/v1", cmd: "./nb" }));
     const routes: Record<string, Route> = { "https://dl.test/v1": v1 };
-    const inst = installer(server(routes));
+    const inst = installer(server(routes), { inUse: () => false });
     await inst.install("nb");
 
     catalog.set("nb", binaryAgent("nb", "2.0.0", { archive: "https://dl.test/v2", cmd: "./nb", sha256: sha(v1) }));
@@ -156,6 +156,36 @@ describe("binary install pipeline", () => {
     await inst.started("nb");
     expect(leftovers()).toEqual(["nb-2.0.0"]);
     expect(inst.record("nb")?.retired).toBeUndefined();
+  });
+
+  it("keeps a replaced version folder while a process in this or another live window runs from it", async () => {
+    catalog.set("nb", binaryAgent("nb", "1.0.0", { archive: "https://dl.test/v1", cmd: "./nb" }));
+    const routes: Record<string, Route> = { "https://dl.test/v1": tarGz([{ name: "nb", data: "v1", mode: 0o755 }]) };
+    const alive = new Set([1, 2]);
+    const running = new Set<string>();
+    const windowA = installer(server(routes), { pid: 1, isAlive: (p) => alive.has(p) });
+    const windowB = installer(server(routes), { pid: 2, isAlive: (p) => alive.has(p), inUse: (d) => running.has(d) });
+    await windowA.install("nb");
+    const v1 = (await windowA.launch("nb")).spec.command;
+    running.add(join(agentsDir, "nb-1.0.0"));
+
+    catalog.set("nb", binaryAgent("nb", "2.0.0", { archive: "https://dl.test/v2", cmd: "./nb" }));
+    routes["https://dl.test/v2"] = tarGz([{ name: "nb", data: "v2", mode: 0o755 }]);
+    await windowB.install("nb");
+    await windowB.launch("nb");
+    await windowB.started("nb");
+    expect(existsSync(v1)).toBe(true);
+
+    running.clear();
+    await windowB.started("nb");
+    expect(existsSync(v1)).toBe(true);
+
+    alive.delete(1); // window A closed without deactivating
+    await windowB.started("nb");
+    expect(leftovers()).toEqual(["nb-2.0.0"]);
+    expect(readdirSync(join(agentsDir, ".locks"))).toEqual(["2.json"]);
+    await windowB.dispose();
+    expect(readdirSync(join(agentsDir, ".locks"))).toEqual([]);
   });
 
   it("joins concurrent installs of one agent into a single download", async () => {

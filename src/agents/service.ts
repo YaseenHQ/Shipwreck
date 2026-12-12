@@ -32,6 +32,13 @@ export interface AgentServiceOptions {
   autoUpdate: () => boolean;
   /** `webview.asWebviewUri(Uri.file(p)).toString()`. */
   toIconUri: (fsPath: string) => string;
+  /**
+   * A live agent process of this window runs from `dir` (the pool's live
+   * LaunchSpecs). Replaced version folders are deleted only when this says
+   * no; without it they wait until this window closes. Other windows are
+   * checked through lock files.
+   */
+  inUse?: (dir: string) => boolean;
   fetch?: typeof fetch;
 }
 
@@ -48,7 +55,7 @@ export class AgentService {
     const signal = this.abort.signal;
     this.registry = new RegistryStore({ dir: path.join(o.storageDir, "registry"), url: o.registryUrl, fetch: o.fetch, signal });
     this.icons = new IconStore({ dir: path.join(o.storageDir, "icons"), fetch: o.fetch, signal });
-    this.installer = new AgentInstaller({ agentsDir: path.join(o.storageDir, "agents"), state: o.state, registry: this.registry, signal });
+    this.installer = new AgentInstaller({ agentsDir: path.join(o.storageDir, "agents"), state: o.state, registry: this.registry, signal, inUse: o.inUse });
     this.catalog = new AgentCatalog({
       registry: this.registry,
       installer: this.installer,

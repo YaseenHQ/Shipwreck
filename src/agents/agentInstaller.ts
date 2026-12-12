@@ -5,6 +5,7 @@
  *   <id>-<version>/          one folder per installed version
  *   <id>-<version>.staging/  being built; renamed into place on success
  *   .tmp/*.part              downloads in flight
+ *   .locks/<pid>.json        version folders the window with that pid launched from
  *
  * - One install per agent id at a time; a second call joins the first.
  * - Every download and child process runs under the deactivate signal;
@@ -13,7 +14,9 @@
  * - An update builds the new version next to the old one and flips the
  *   record only on success, so a failed update leaves the old version
  *   launchable. The old folder is deleted after the new version has started
- *   once (`started`).
+ *   once (`started`) and no process holds it: `inUse` answers for this
+ *   window, and `.locks/<pid>.json` lists the version folders every other
+ *   live window has launched from.
  * - Launch specs always carry an absolute command and never a batch file.
  *   A record from 0.1.x (`npx.cmd …`) launches the old way once while the
  *   preinstall runs in the background.
@@ -44,6 +47,7 @@ import {
   strictlyWithin,
   which,
   within,
+  writeFileAtomic,
 } from "./util";
 
 export const INSTALLED_KEY = "shipwreck.installedAgents";
@@ -108,9 +112,16 @@ export interface InstallerOptions {
   which?: (name: string) => string | undefined;
   /** Environment for npm and uv children. */
   env?: NodeJS.ProcessEnv;
-  /** A live process still runs from `dir`; its deletion waits. */
+  /**
+   * A process of this window still runs from `dir`; its deletion waits.
+   * Without it, any folder this window launched from counts as held until
+   * the window closes.
+   */
   inUse?: (dir: string) => boolean;
   now?: () => number;
+  /** Test seams for telling windows apart. */
+  pid?: number;
+  isAlive?: (pid: number) => boolean;
 }
 
 const STALE_MS = 24 * 3600_000;
@@ -123,6 +134,9 @@ export class AgentInstaller {
   private readonly temp = new Set<string>();
   private readonly abort = new AbortController();
   private swept = false;
+  /** Version folders this window launched from, mirrored to `.locks/<pid>.json` for other windows. */
+  private readonly held = new Set<string>();
+  private lockWrite: Promise<void> = Promise.resolve();
 
   constructor(private readonly o: InstallerOptions) {}
 
@@ -136,6 +150,14 @@ export class AgentInstaller {
 
   private now(): number {
     return this.o.now?.() ?? Date.now();
+  }
+
+  private get pid(): number {
+    return this.o.pid ?? process.pid;
+  }
+
+  private get lockFile(): string {
+    return path.join(this.o.agentsDir, ".locks", `${this.pid}.json`);
   }
 
   /* ---------- records ---------- */
@@ -421,6 +443,7 @@ export class AgentInstaller {
       throw new Error(`${rec.name}'s launch command is outside its install folder. Reinstall it.`);
     }
     assertLaunchable(command, rec.name);
+    await this.hold(dir);
     const confirm = launchConfirmation(rec.args, rec.env, rec.launchAccepted);
     return { spec: spec(command), ...(confirm && { confirm }) };
   }
@@ -435,13 +458,15 @@ export class AgentInstaller {
   async started(id: string): Promise<void> {
     const rec = this.record(id);
     if (!rec?.retired?.length) return;
+    const elsewhere = await this.heldByOtherWindows();
     const left: string[] = [];
     for (const dir of rec.retired) {
       if (!strictlyWithin(this.o.agentsDir, dir) || (rec.installDir && samePath(dir, rec.installDir))) continue;
-      if (this.o.inUse?.(dir)) {
+      if (this.heldHere(dir) || elsewhere.some((d) => samePath(d, dir))) {
         left.push(dir);
         continue;
       }
+      await this.release(dir);
       // Windows refuses to delete a running executable; such a folder waits for the next start.
       await fsp.rm(dir, { recursive: true, force: true }).catch(() => left.push(dir));
     }
@@ -449,13 +474,76 @@ export class AgentInstaller {
     await this.put(left.length ? { ...rest, retired: left } : rest);
   }
 
-  /** Abort installs and delete this window's partial files (deactivate). */
+  /* ---------- version folders held by live processes ---------- */
+
+  private heldHere(dir: string): boolean {
+    if (this.o.inUse) return this.o.inUse(dir);
+    return [...this.held].some((d) => samePath(d, dir));
+  }
+
+  private hold(dir: string): Promise<void> {
+    if ([...this.held].some((d) => samePath(d, dir))) return this.lockWrite;
+    this.held.add(dir);
+    return this.writeLock();
+  }
+
+  private release(dir: string): Promise<void> {
+    const had = [...this.held].filter((d) => samePath(d, dir));
+    if (!had.length) return this.lockWrite;
+    for (const d of had) this.held.delete(d);
+    return this.writeLock();
+  }
+
+  /** Rewrite this window's lock file; failures only make other windows delete less eagerly. */
+  private writeLock(): Promise<void> {
+    const dirs = [...this.held];
+    this.lockWrite = this.lockWrite
+      .then(() => (dirs.length ? writeFileAtomic(this.lockFile, JSON.stringify(dirs)) : fsp.rm(this.lockFile, { force: true })))
+      .catch(() => undefined);
+    return this.lockWrite;
+  }
+
+  /** Version folders listed by other live windows; lock files of dead windows are deleted. */
+  private async heldByOtherWindows(): Promise<string[]> {
+    const locks = path.join(this.o.agentsDir, ".locks");
+    const isAlive = this.o.isAlive ?? pidAlive;
+    const out: string[] = [];
+    for (const f of await fsp.readdir(locks).catch(() => [] as string[])) {
+      const m = /^(\d+)\.json$/.exec(f);
+      if (!m || Number(m[1]) === this.pid) continue;
+      const file = path.join(locks, f);
+      if (!isAlive(Number(m[1]))) {
+        await rmQuiet(file);
+        continue;
+      }
+      try {
+        const dirs: unknown = JSON.parse(await fsp.readFile(file, "utf8"));
+        if (Array.isArray(dirs)) out.push(...dirs.filter((d): d is string => typeof d === "string"));
+      } catch {
+        // Unreadable or mid-write: nothing to add; a later start looks again.
+      }
+    }
+    return out;
+  }
+
+  /** Abort installs and delete this window's partial files and lock (deactivate). */
   async dispose(): Promise<void> {
     this.abort.abort(new Error("Shipwreck is shutting down."));
     await Promise.allSettled(this.inflight.values());
     await Promise.all([...this.temp].map(rmQuiet));
     this.temp.clear();
+    this.held.clear();
+    await this.writeLock();
     this.emitter.dispose();
+  }
+}
+
+function pidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM";
   }
 }
 
