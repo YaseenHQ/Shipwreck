@@ -2,7 +2,7 @@ import React, { memo, useEffect, useMemo, useRef, useState } from "react";
 import type { ElicitationPropertySchema, PermissionOption, SessionState } from "../../src/protocol/domain";
 import type { EntryOf } from "../model";
 import { post } from "../store";
-import { IconCheck, IconKey, IconPlan, IconAgent, IconShieldCheck, IconSpinner, IconX } from "../icons";
+import { IconCheck, IconInfo, IconKey, IconPlan, IconAgent, IconShieldCheck, IconSpinner, IconX } from "../icons";
 import { Markdown } from "./Parts";
 import { kindIcon, shortPath } from "./ToolCall";
 
@@ -34,6 +34,18 @@ export function defaultReject(options: readonly PermissionOption[]): PermissionO
 /* Cards already focused once; a card that scrolls back into view does not take focus again. */
 const focused = new Set<string>();
 
+/**
+ * What a permission request is really for. Agents ride the permission prompt for
+ * more than tool calls: leaving plan mode is a `switch_mode` request whose
+ * description is the plan, and a multiple-choice question is a `think` request
+ * with one option per answer.
+ */
+export function permissionPurpose(toolKind: string | undefined): "plan" | "question" | "tool" {
+  return toolKind === "switch_mode" ? "plan" : toolKind === "think" ? "question" : "tool";
+}
+
+const PURPOSE_HEAD = { plan: "Plan ready for review", question: "Question", tool: "Permission required" } as const;
+
 export const PermissionCard = memo(function PermissionCard({ entry }: { entry: EntryOf<"permission"> }): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   const subject = entry.subject;
@@ -41,6 +53,7 @@ export const PermissionCard = memo(function PermissionCard({ entry }: { entry: E
   const path = subject?.type === "tool_call" ? subject.patch.locations?.[0]?.path : undefined;
   const command = subject?.type === "command" ? subject.command : undefined;
   const pending = !entry.outcome;
+  const purpose = permissionPurpose(toolKind);
 
   useEffect(() => {
     if (!pending || focused.has(entry.key)) return;
@@ -72,7 +85,8 @@ export const PermissionCard = memo(function PermissionCard({ entry }: { entry: E
     // Keys typed into a button act on that button.
     if (e.target !== ref.current) return;
     if (e.key === "Enter") {
-      const o = defaultAllow(entry.options);
+      // The card takes focus on arrival: a stray Enter must not approve a plan or pick an answer.
+      const o = purpose === "tool" ? defaultAllow(entry.options) : undefined;
       if (!o) return;
       e.preventDefault();
       answer(o.optionId);
@@ -83,20 +97,21 @@ export const PermissionCard = memo(function PermissionCard({ entry }: { entry: E
     }
   };
 
-  const allow = defaultAllow(entry.options);
+  const allow = purpose === "tool" ? defaultAllow(entry.options) : undefined;
+  const description = entry.description && !(purpose === "question" && entry.description.trim() === entry.title.trim()) ? entry.description : undefined;
   return (
     <div
       ref={ref}
       className="panel permission pending"
       role="group"
       tabIndex={0}
-      aria-label={`Permission required: ${entry.title}`}
+      aria-label={`${PURPOSE_HEAD[purpose]}: ${entry.title}`}
       aria-keyshortcuts={allow ? "Enter Escape" : "Escape"}
       onKeyDown={onKeyDown}
     >
       <div className="panel-head">
-        <IconShieldCheck size={13} className="perm-ic" />
-        <span>Permission required</span>
+        {purpose === "plan" ? <IconPlan size={13} className="perm-ic" /> : purpose === "question" ? <IconInfo size={13} className="perm-ic" /> : <IconShieldCheck size={13} className="perm-ic" />}
+        <span>{PURPOSE_HEAD[purpose]}</span>
         <span className="row-fill" />
         <span className="perm-keys dim">
           {allow ? `Enter: ${allow.name} · ` : ""}Esc: {defaultReject(entry.options) ? "Reject" : "Dismiss"}
@@ -111,7 +126,14 @@ export const PermissionCard = memo(function PermissionCard({ entry }: { entry: E
           </span>
         )}
       </div>
-      {entry.description && <div className="perm-description">{revealHidden(entry.description)}</div>}
+      {description &&
+        (purpose === "plan" ? (
+          <div className="perm-plan">
+            <Markdown text={description} />
+          </div>
+        ) : (
+          <div className="perm-description">{revealHidden(description)}</div>
+        ))}
       {command && <pre className="perm-command mono">{revealHidden(command)}</pre>}
       <div className="panel-actions">
         {entry.options.map((o) => (

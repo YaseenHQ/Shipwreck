@@ -76,6 +76,58 @@ describe("permission card", () => {
     key(host.querySelector(".permission")!, "Escape");
     expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([{ type: "permissionResponse", entryId: "p1", optionId: "no" }]);
   });
+
+  // The shapes an agent such as Echadron sends: plan approval rides a switch_mode request, a question a think request.
+  const plan: Entry = {
+    key: "p2",
+    ts: 1,
+    kind: "permission",
+    requestId: "rq2",
+    title: "Ready to code?",
+    description: "## Plan\n\n1. Add **greet()**\n2. Test it",
+    subject: { type: "tool_call", toolCallId: "plan-1", patch: { kind: "switch_mode", title: "Ready to code?" } },
+    options: [
+      { optionId: "accept", name: "Yes, start implementing", kind: "allow_once" },
+      { optionId: "keep", name: "No, keep planning", kind: "reject_once" },
+    ],
+  };
+  const question: Entry = {
+    key: "p3",
+    ts: 1,
+    kind: "permission",
+    requestId: "rq3",
+    title: "Which database?",
+    description: "Which database?",
+    subject: { type: "tool_call", toolCallId: "question-1", patch: { kind: "think", title: "Which database?" } },
+    options: [
+      { optionId: "choice-0", name: "Postgres", kind: "allow_once" },
+      { optionId: "choice-1", name: "SQLite", kind: "allow_once" },
+      { optionId: "decline", name: "Skip", kind: "reject_once" },
+    ],
+  };
+
+  it("shows a plan for review as formatted text, and Enter does not approve it", async () => {
+    const { host, posted } = await render([plan]);
+    const card = host.querySelector<HTMLElement>(".permission")!;
+    expect(card.textContent).toContain("Plan ready for review");
+    expect(card.querySelector(".perm-plan strong")?.textContent).toBe("greet()");
+    expect(card.textContent).not.toContain("Enter:");
+    key(card, "Enter");
+    expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([]);
+    key(card, "Escape");
+    expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([{ type: "permissionResponse", entryId: "p2", optionId: "keep" }]);
+  });
+
+  it("shows a question once, with its answers, and Enter picks none of them", async () => {
+    const { host, posted } = await render([question]);
+    const card = host.querySelector<HTMLElement>(".permission")!;
+    expect(card.textContent).toContain("Question");
+    expect(card.textContent).not.toContain("Permission required");
+    expect(card.textContent!.split("Which database?").length - 1).toBe(1);
+    expect([...card.querySelectorAll(".panel-actions button")].map((b) => b.textContent)).toEqual(["Postgres", "SQLite", "Skip"]);
+    key(card, "Enter");
+    expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([]);
+  });
 });
 
 describe("tool call", () => {

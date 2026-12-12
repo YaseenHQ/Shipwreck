@@ -3631,3 +3631,10 @@ body.vscode-high-contrast :focus-visible,body.vscode-high-contrast-light :focus-
 .notice-action,.toast-action {
   flex:none
 }
+.perm-plan {
+  max-height:50vh;
+  overflow-y:auto;
+  padding:4px 8px;
+  border-left:2px solid var(--acp-border, var(--vscode-panel-border));
+  font-size:var(--font-size-body)
+}
