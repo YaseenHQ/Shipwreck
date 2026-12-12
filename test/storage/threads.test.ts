@@ -55,9 +55,9 @@ describe("thread journal", () => {
           } else if (s.t === "append") {
             if (i < 0) continue;
             tx = { op: "append", key, part: 0, text: s.text };
-            const cur = model[i] as Extract<Entry, { kind: "agent_message" }>;
-            const p0 = cur.parts[0] as { type: "text"; text: string };
-            model[i] = { ...cur, parts: [{ type: "text", text: p0.text + s.text }] };
+            const cur = model[i] as Entry & { parts: { type: "text"; text: string }[] };
+            const p0 = cur.parts[0];
+            model[i] = msg(`m${s.id}`, p0.text + s.text);
           } else {
             tx = { op: "remove", key };
             if (i >= 0) model.splice(i, 1);
