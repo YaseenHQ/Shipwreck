@@ -3,7 +3,7 @@
  * Shipwreck bench: measures the real modules (bundled with esbuild) and
  * prints one JSON document.
  *
- *   npm run bench                         markdown, store, threads, bundles
+ *   npm run bench                         markdown, store, threads, bundles, ACP launch
  *   npm run bench -- --repo               also snapshot cost on a 50k-file repo (slow)
  *   npm run bench -- --repo-files 5000    smaller repo for a quick look
  *   npm run bench -- --repo-dir <path>    snapshot cost on an existing Git checkout
@@ -323,6 +323,7 @@ function stage(name, fn) {
       ? await stage("snapshots", () => benchSnapshots(Number(option("--repo-files") ?? 50000), option("--repo-dir")))
       : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
     bundles: await stage("bundles", benchBundles),
+    acpLaunch: await stage("acp", () => require("./bench-acp").benchAcpLaunch({ bundle, root, median, round })),
   };
   const json = JSON.stringify(result, null, 2);
   console.log(json);
