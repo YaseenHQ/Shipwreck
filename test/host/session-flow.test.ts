@@ -174,6 +174,29 @@ describe("session flow", () => {
     expect(a.received("session/cancel")).toHaveLength(2);
   });
 
+  it("with switchWhileRunning \"ask\", leaving a working chat asks first: dismiss stays, Stop it cancels and moves on", async () => {
+    const { view } = await chatWith(["A"], { switchWhileRunning: "ask" });
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    let finish!: (r: unknown) => void;
+    a.on("session/prompt", () => new Promise((r) => (finish = r)));
+    a.on("session/cancel", () => finish({ stopReason: "cancelled" }));
+    view.prompt("long job");
+    await until(() => expect(view.screen.session?.busy).toBe(true));
+    const working = view.screen.boundThreadId;
+
+    fake.messageAnswer = undefined;
+    view.send({ type: "newSession" });
+    await until(() => expect(fake.messages.some((m) => String(m.args[0]).includes("still working"))).toBe(true));
+    expect(view.screen.boundThreadId).toBe(working);
+    expect(a.received("session/cancel")).toEqual([]);
+
+    fake.messageAnswer = "Stop it";
+    view.send({ type: "newSession" });
+    await until(() => expect(view.screen.boundThreadId).not.toBe(working));
+    expect(a.received("session/cancel")).toHaveLength(1);
+  });
+
   it("a permission request shows a card, and the picked option goes back to the agent", async () => {
     const { view } = await chatWith(["A"]);
     await connected(view, "custom:A");
