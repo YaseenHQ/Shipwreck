@@ -1,0 +1,342 @@
+/*
+ * Characterization of the chat host at its public boundary: the extension
+ * is activated for real, the user acts through chat views and commands, and
+ * the tests look only at what the views show and at what the agent received
+ * on the wire. Agents are scripted fakes behind a mocked child_process.
+ *
+ * Written against 0.1.2 behaviour; kept as the regression suite when the
+ * host is replaced.
+ */
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { fake } from "../vscode-fake";
+import { AgentError, fakeAgents } from "./fakes/fakeAgent";
+import { startLegacyHost, type FakeChatView, type LegacyHost } from "./fakes/legacyHost";
+
+vi.mock("child_process", async (importOriginal) => {
+  const real = await importOriginal<typeof import("child_process")>();
+  const { fakeAgents } = await import("./fakes/fakeAgent.js");
+  return { ...real, spawn: (cmd: string, args: string[]) => fakeAgents.current.spawn(cmd, args) };
+});
+
+let host: LegacyHost | undefined;
+afterEach(async () => {
+  await host?.dispose();
+  host = undefined;
+});
+
+const until = (fn: () => void) => vi.waitFor(fn, { timeout: 3000, interval: 2 });
+const lastText = (v: FakeChatView, kind: "user" | "agent") => {
+  const e = [...v.screen.transcript].reverse().find((x) => x.kind === kind);
+  return e && "text" in e ? e.text : undefined;
+};
+
+async function chatWith(agents: string[], config?: Record<string, unknown>) {
+  host = await startLegacyHost({ agents, config });
+  const view = host.openView();
+  view.send({ type: "ready" });
+  return { host, view };
+}
+
+async function connected(view: FakeChatView, agentId: string) {
+  view.send({ type: "selectAgent", agentId });
+  await until(() => {
+    expect(view.screen.connection.status).toBe("connected");
+    expect(view.screen.session?.agentId).toBe(agentId);
+  });
+}
+
+/** Send a prompt and wait until `agent` has answered it and the view is idle again. */
+async function completeTurn(view: FakeChatView, agent: string, text: string) {
+  const a = fakeAgents.current.get(agent);
+  const before = a.received("session/prompt").length;
+  const req = view.prompt(text);
+  await until(() => {
+    expect(view.screen.acks[req]).toEqual({ ok: true });
+    expect(a.received("session/prompt")).toHaveLength(before + 1);
+    expect(view.screen.session?.busy).toBe(false);
+  });
+}
+
+describe("session flow (0.1.2 characterization)", () => {
+  it("activation registers the views and commands and starts no agent", async () => {
+    host = await startLegacyHost({ agents: ["A"] });
+    expect(host.commandIds()).toEqual(
+      expect.arrayContaining(["shipwreck.openChat", "shipwreck.newSession", "shipwreck.cancelTurn", "shipwreck.authenticate"]),
+    );
+    expect(host.agents.spawned).toEqual([]);
+  });
+
+  it("selecting an agent starts it once, initializes and opens one session in the workspace", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    expect(a.spawns).toBe(1);
+    expect(a.received("initialize")).toHaveLength(1);
+    expect(a.received("initialize")[0]).toMatchObject({ protocolVersion: 1, clientCapabilities: expect.anything() });
+    const [created] = a.received("session/new");
+    expect(created).toMatchObject({ cwd: fake.workspaceFolders[0].uri.fsPath, mcpServers: [] });
+    expect(view.screen.session?.sessionId).toBe("A-s1");
+  });
+
+  it("an agent that cannot start shows an error and no session", async () => {
+    const { host, view } = await chatWith(["Ghost"]);
+    host.agents.byName.delete("Ghost"); // its command no longer exists
+    view.send({ type: "selectAgent", agentId: "custom:Ghost" });
+    await until(() => expect(view.screen.connection.status).toBe("error"));
+    expect(view.screen.session).toBeNull();
+    expect(fake.messages.some((m) => m.level === "error")).toBe(true);
+  });
+
+  it("a prompt is acknowledged, sent to the agent, and the streamed reply renders", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    a.on("session/prompt", async (p, agent) => {
+      agent.say(String(p.sessionId), "Hel", "lo ", "there");
+      return { stopReason: "end_turn" };
+    });
+
+    const req = view.prompt("hi agent");
+    await until(() => expect(view.screen.acks[req]).toEqual({ ok: true }));
+    await until(() => {
+      expect(lastText(view, "agent")).toBe("Hello there");
+      expect(view.screen.session?.busy).toBe(false);
+    });
+    expect(lastText(view, "user")).toBe("hi agent");
+    const [sent] = a.received("session/prompt");
+    expect(sent).toMatchObject({ sessionId: "A-s1", prompt: [{ type: "text", text: "hi agent" }] });
+    // The first prompt makes a thread named after it.
+    expect(view.screen.threads.map((t) => t.title)).toEqual(["hi agent"]);
+    expect(view.screen.activeThreadId).toBe(view.screen.threads[0].id);
+  });
+
+  it("a second prompt while a turn runs is rejected, not queued", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    let finish!: () => void;
+    fakeAgents.current.get("A").on("session/prompt", () => new Promise((r) => (finish = () => r({ stopReason: "end_turn" }))));
+
+    const first = view.prompt("one");
+    await until(() => expect(view.screen.session?.busy).toBe(true));
+    const second = view.prompt("two");
+    await until(() => expect(view.screen.acks[second]?.ok).toBe(false));
+    expect(view.screen.acks[first]).toEqual({ ok: true });
+    finish();
+    await until(() => expect(view.screen.session?.busy).toBe(false));
+    expect(fakeAgents.current.get("A").received("session/prompt")).toHaveLength(1);
+  });
+
+  it("cancel sends session/cancel and the turn ends when the agent answers cancelled", async () => {
+    const { host, view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    let finish!: (r: unknown) => void;
+    a.on("session/prompt", () => new Promise((r) => (finish = r)));
+    a.on("session/cancel", () => finish({ stopReason: "cancelled" }));
+
+    view.prompt("long job");
+    await until(() => expect(view.screen.session?.busy).toBe(true));
+    view.send({ type: "cancel" });
+    await until(() => expect(view.screen.session?.busy).toBe(false));
+    expect(a.received("session/cancel")).toEqual([{ sessionId: "A-s1" }]);
+
+    // The command path does the same.
+    view.prompt("again");
+    await until(() => expect(view.screen.session?.busy).toBe(true));
+    await host.command("shipwreck.cancelTurn");
+    await until(() => expect(view.screen.session?.busy).toBe(false));
+    expect(a.received("session/cancel")).toHaveLength(2);
+  });
+
+  it("a permission request shows a card, and the picked option goes back to the agent", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    let answer: unknown;
+    a.on("session/prompt", async (p, agent) => {
+      answer = await agent.ask("session/request_permission", {
+        sessionId: p.sessionId,
+        toolCall: { toolCallId: "t1", title: "Run npm test", kind: "execute", status: "pending" },
+        options: [
+          { optionId: "yes", name: "Allow", kind: "allow_once" },
+          { optionId: "no", name: "Reject", kind: "reject_once" },
+        ],
+      });
+      return { stopReason: "end_turn" };
+    });
+
+    view.prompt("run the tests");
+    await until(() =>
+      expect(view.screen.transcript).toContainEqual(
+        expect.objectContaining({ kind: "permission", title: "Run npm test", state: "pending" }),
+      ),
+    );
+    view.answerPermission("yes");
+    await until(() => expect(view.screen.session?.busy).toBe(false));
+    expect(answer).toEqual({ outcome: { outcome: "selected", optionId: "yes" } });
+    expect(view.screen.transcript).toContainEqual(
+      expect.objectContaining({ kind: "permission", state: "selected", selected: "yes" }),
+    );
+  });
+
+  it("cancelling a turn answers its pending permission as cancelled", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    const a = fakeAgents.current.get("A");
+    let answer: unknown;
+    a.on("session/prompt", async (p, agent) => {
+      answer = await agent.ask("session/request_permission", {
+        sessionId: p.sessionId,
+        toolCall: { toolCallId: "t1", title: "Delete build/" },
+        options: [{ optionId: "yes", name: "Allow", kind: "allow_once" }],
+      });
+      return { stopReason: "cancelled" };
+    });
+
+    view.prompt("clean up");
+    await until(() => expect(view.screen.transcript.some((e) => e.kind === "permission")).toBe(true));
+    view.send({ type: "cancel" });
+    await until(() => expect(answer).toEqual({ outcome: { outcome: "cancelled" } }));
+    await until(() => expect(view.screen.session?.busy).toBe(false));
+  });
+
+  it("an agent that requires sign-in shows auth_required, and signing in opens the session", async () => {
+    host = await startLegacyHost({ agents: ["A"] });
+    const a = fakeAgents.current.get("A");
+    let signedIn = false;
+    a.on("session/new", (_p, agent) => {
+      if (!signedIn) throw new AgentError(-32000, "Authentication required");
+      return { sessionId: `${agent.name}-s${++agent.sessionCount}` };
+    });
+    a.on("authenticate", () => {
+      signedIn = true;
+      return {};
+    });
+    const view = host.openView();
+    view.send({ type: "ready" });
+    view.send({ type: "selectAgent", agentId: "custom:A" });
+    await until(() => expect(view.screen.connection.status).toBe("auth_required"));
+    expect(view.screen.authMethods).toEqual([{ id: "sign-in", name: "Sign in" }]);
+    expect(view.screen.session).toBeNull();
+
+    // A prompt before signing in is refused without reaching the agent.
+    const req = view.prompt("hello?");
+    await until(() => expect(view.screen.acks[req]?.ok).toBe(false));
+    expect(a.received("session/prompt")).toEqual([]);
+
+    view.send({ type: "authenticate", methodId: "sign-in" });
+    await until(() => {
+      expect(view.screen.connection.status).toBe("connected");
+      expect(view.screen.session?.agentId).toBe("custom:A");
+    });
+    expect(a.received("authenticate")).toEqual([{ methodId: "sign-in" }]);
+    expect(a.spawns).toBe(1);
+  });
+
+  it("switching agents mid-thread keeps the thread and hands its context to the new agent", async () => {
+    const { view } = await chatWith(["A", "B"]);
+    await connected(view, "custom:A");
+    fakeAgents.current.get("A").on("session/prompt", async (p, agent) => {
+      agent.say(String(p.sessionId), "A did the first part");
+      return { stopReason: "end_turn" };
+    });
+    await completeTurn(view, "A", "start the work");
+    expect(lastText(view, "agent")).toBe("A did the first part");
+    const threadId = view.screen.activeThreadId;
+
+    view.send({ type: "selectAgent", agentId: "custom:B" });
+    await until(() => {
+      expect(view.screen.session?.agentId).toBe("custom:B");
+      expect(view.screen.connection.status).toBe("connected");
+    });
+    expect(view.screen.activeThreadId).toBe(threadId);
+    expect(view.screen.pendingAgentId).toBe("custom:B");
+    expect(view.screen.transcript.map((e) => e.kind)).toEqual(["user", "agent"]);
+
+    const b = fakeAgents.current.get("B");
+    view.prompt("finish it");
+    await until(() => expect(b.received("session/prompt")).toHaveLength(1));
+    const blocks = b.received("session/prompt")[0].prompt as { type: string; text?: string; name?: string }[];
+    // The handoff leads with a link to the full transcript and a summary of what B has not seen.
+    expect(blocks[0]).toMatchObject({ type: "resource_link", name: "Thread transcript" });
+    expect(blocks[1].type).toBe("text");
+    expect(blocks[1].text).toContain("A did the first part");
+    expect(blocks.at(-1)).toEqual({ type: "text", text: "finish it" });
+    await until(() =>
+      expect(view.screen.transcript).toContainEqual(expect.objectContaining({ kind: "handoff", toAgentId: "custom:B" })),
+    );
+    // A keeps running in the pool; nothing was restarted.
+    expect(fakeAgents.current.get("A").spawns).toBe(1);
+    expect(b.spawns).toBe(1);
+    expect(view.screen.threads.find((t) => t.id === threadId)?.agents).toEqual(["custom:A", "custom:B"]);
+  });
+
+  it("new chat leaves the thread list intact and starts an empty transcript on a fresh session", async () => {
+    const { host, view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    await completeTurn(view, "A", "first thread");
+
+    await host.command("shipwreck.newSession");
+    await until(() => expect(view.screen.session?.sessionId).toBe("A-s2"));
+    expect(view.screen.transcript).toEqual([]);
+    expect(view.screen.activeThreadId).toBeUndefined();
+    expect(view.screen.threads.map((t) => t.title)).toEqual(["first thread"]);
+  });
+
+  it("threads can be reopened, renamed and deleted", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    await completeTurn(view, "A", "alpha");
+    const alpha = view.screen.threads[0].id;
+    view.send({ type: "newSession" });
+    await until(() => expect(view.screen.session?.sessionId).toBe("A-s2"));
+    await completeTurn(view, "A", "beta");
+    expect(view.screen.threads).toHaveLength(2);
+
+    // The agent still holds the thread's session, so reopening costs no agent call.
+    const a = fakeAgents.current.get("A");
+    const frames = a.wire.length;
+    view.send({ type: "openThread", threadId: alpha });
+    await until(() => {
+      expect(view.screen.activeThreadId).toBe(alpha);
+      expect(view.screen.session?.sessionId).toBe("A-s1");
+    });
+    expect(view.screen.transcript.filter((e) => e.kind === "user").map((e) => e.kind === "user" && e.text)).toEqual(["alpha"]);
+    expect(a.wire.slice(frames)).toEqual([]);
+
+    view.send({ type: "renameThread", threadId: alpha, title: "  Alpha work  " });
+    await until(() => expect(view.screen.threads.find((t) => t.id === alpha)?.title).toBe("Alpha work"));
+
+    fake.messageAnswer = "Delete";
+    view.send({ type: "deleteThread", threadId: alpha });
+    await until(() => expect(view.screen.threads.map((t) => t.title)).toEqual(["beta"]));
+    expect(view.screen.activeThreadId).toBeUndefined();
+    expect(view.screen.transcript).toEqual([]);
+  });
+
+  it("threads survive a restart of the extension", async () => {
+    const first = await startLegacyHost({ agents: ["A"] });
+    host = first;
+    const view = first.openView();
+    view.send({ type: "ready" });
+    await connected(view, "custom:A");
+    await completeTurn(view, "A", "remember me");
+    const { storageDir, globalState } = first;
+    // Dispose flushes; a second activation over the same storage reads it back.
+    host = undefined;
+    await first.dispose({ keepStorage: true });
+    host = await startLegacyHost({ agents: ["A"], storageDir, globalState });
+    const again = host.openView();
+    again.send({ type: "ready" });
+    await until(() => expect(again.screen.threads.map((t) => t.title)).toEqual(["remember me"]));
+    expect(host.agents.spawned).toEqual([]);
+
+    // Opening it starts the agent and resumes the thread's session; the stored transcript is shown.
+    again.send({ type: "openThread", threadId: again.screen.threads[0].id });
+    await until(() => expect(again.screen.session?.sessionId).toBe("A-s1"));
+    const a = fakeAgents.current.get("A");
+    expect(a.received("session/resume")).toEqual([expect.objectContaining({ sessionId: "A-s1" })]);
+    expect(a.received("session/new")).toEqual([]);
+    expect(again.screen.transcript.map((e) => e.kind)).toEqual(["user"]);
+  });
+});
