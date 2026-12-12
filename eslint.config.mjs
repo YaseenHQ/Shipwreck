@@ -69,6 +69,7 @@ export default [
       "media/**",
       "bench/**",
       ".audit/**",
+      ".claude/**",
       ".ref/**",
       "coverage/**",
       // Legacy plain-Node checks and dev tools; retired by porting to test/.
