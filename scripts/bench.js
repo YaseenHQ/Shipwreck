@@ -3,10 +3,10 @@
  * Shipwreck bench: measures the real modules (bundled with esbuild) and
  * prints one JSON document.
  *
- *   npm run bench                         markdown, store, threads, bundles, ACP launch
- *   npm run bench -- --repo               also snapshot cost on a 50k-file repo (slow)
+ *   npm run bench                         markdown, store, engine, threads, agents, IDE, host, bundles, ACP
+ *   npm run bench -- --repo               also change tracking on a 50k-file repo (slow)
  *   npm run bench -- --repo-files 5000    smaller repo for a quick look
- *   npm run bench -- --repo-dir <path>    snapshot cost on an existing Git checkout
+ *   npm run bench -- --repo-dir <path>    change tracking on an existing Git checkout
  *   npm run bench -- --out bench/x.json   also write the JSON to a file
  *
  * Every section measures code paths as they ship; nothing here re-implements
@@ -57,9 +57,10 @@ function bundle(name, contents, platform = "node", alias = {}) {
 
 /* ---------- browser globals for webview modules ---------- */
 
-/* The webview store only listens for host messages; a stand-in window is enough. */
+/* The webview store listens for host messages and reads its view id from the page. */
 function installWebviewGlobals() {
   globalThis.window = { addEventListener() {}, removeEventListener() {}, dispatchEvent() {} };
+  globalThis.document = { body: { dataset: { viewId: "bench" } } };
   globalThis.acquireVsCodeApi = () => ({ postMessage() {}, getState() {}, setState() {} });
 }
 
@@ -121,31 +122,39 @@ function benchMarkdown() {
 /* ---------- webview store apply cost ---------- */
 
 function benchStore() {
-  const load = bundle("store", 'export { handleHostMessage, getState, subscribe } from "./webview/store";', "browser");
+  const load = bundle("store", 'export { handleHostMessage, getState, subscribe, flush, peekEntry } from "./webview/store";', "browser");
+  const state = {
+    connection: { agentId: "a", status: "connected", authMethods: [] },
+    agents: { list: [], activeAgentId: "a" },
+    threads: { list: [], scope: "workspace", importFromAgents: false, nativeSessions: [] },
+    session: null, models: [], activity: [], workspace: null, prefs: { values: {}, showCost: false },
+    caps: null, queue: [], background: null, editor: { enabled: true },
+  };
+  const text = "chunk of streamed text. ";
   const out = {};
   for (const size of [100, 2000]) {
     const runs = [];
     for (let r = 0; r < 3; r++) {
       const store = load();
-      let notified = 0;
-      store.subscribe(() => notified++);
       const entries = [];
       for (let i = 0; i < size; i++) {
         entries.push(i % 2 === 0
-          ? { id: `u${i}`, kind: "user", ts: i, parts: [{ type: "text", text: "please fix the failing test ".repeat(4) }] }
-          : { id: `a${i}`, kind: "agent", ts: i, parts: [{ type: "text", text: "Done. ".repeat(60) }] });
+          ? { key: `user_message:u${i}`, kind: "user_message", messageId: `u${i}`, ts: i, parts: [{ type: "text", text: "please fix the failing test ".repeat(4) }] }
+          : { key: `agent_message:a${i}`, kind: "agent_message", messageId: `a${i}`, ts: i, parts: [{ type: "text", text: "Done. ".repeat(60) }] });
       }
-      store.handleHostMessage({ type: "entriesReplace", sessionId: "s", entries });
-      store.handleHostMessage({ type: "entryUpsert", sessionId: "s", entry: { id: "stream", kind: "agent", ts: size, parts: [{ type: "text", text: "" }], streaming: true } });
+      entries.push({ key: "agent_message:stream", kind: "agent_message", messageId: "stream", ts: size, parts: [{ type: "text", text: "" }] });
+      store.handleHostMessage({ type: "init", protocol: 2, viewId: "bench", seq: 1, state, tx: { threadId: "t", rev: 1, entries, hasMore: false } });
+      store.flush();
       const t = now();
       for (let c = 0; c < 1000; c++) {
-        store.handleHostMessage({ type: "entryAppend", sessionId: "s", entryId: "stream", partIndex: 0, text: "chunk of streamed text. " });
+        store.handleHostMessage({ type: "tx.ops", threadId: "t", rev: 2 + c, ops: [{ op: "append", key: "agent_message:stream", part: 0, text }] });
       }
+      store.flush();
       const d = now() - t;
-      if (store.getState().entries.at(-1).parts[0].text.length !== 24000) throw new Error("store bench: appends were lost");
-      runs.push({ d, notified });
+      if (store.peekEntry("agent_message:stream").parts[0].text.length !== text.length * 1000) throw new Error("store bench: appends were lost");
+      runs.push(d);
     }
-    const ms = median(runs.map((x) => x.d));
+    const ms = median(runs);
     out[`entries${size}`] = { chunks: 1000, totalMs: round(ms), perChunkUs: round(ms), rendering: "excluded (store only)" };
   }
   return out;
@@ -153,11 +162,10 @@ function benchStore() {
 
 /* ---------- engine transcript reduce ---------- */
 
-/* 10,000 streamed chunks into a 2,000-entry transcript: the engine reducer
-   (target < 20 ms total) next to the 0.1.x SessionModel on the same stream. */
+/* 10,000 streamed chunks into a 2,000-entry transcript through the engine
+   reducer (target < 20 ms total). */
 function benchEngine() {
   const { Transcript } = bundle("engine", 'export { Transcript } from "./src/engine/transcript";')();
-  const { SessionModel } = bundle("sessionmodel", 'export { SessionModel } from "./src/sessionModel";')();
   const size = 2000;
   const chunks = 10000;
   const text = "chunk of streamed text. ";
@@ -177,20 +185,6 @@ function benchEngine() {
     engineRuns.push(now() - t);
     if (tr.entries.at(-1).parts[0].text.length !== text.length * chunks) throw new Error("engine bench: chunks were lost");
   }
-  const legacyRuns = [];
-  for (let r = 0; r < 3; r++) {
-    const m = new SessionModel();
-    const meta = { sessionId: "s", agentId: "a", cwd: "/" };
-    for (let i = 0; i < size; i++) {
-      const kind = i % 2 === 0 ? "user_message_chunk" : "agent_message_chunk";
-      m.applyUpdate({ sessionId: "s", update: { sessionUpdate: kind, messageId: `m${i}`, content: { type: "text", text: "x" } } }, meta);
-    }
-    const t = now();
-    for (let c = 0; c < chunks; c++) {
-      m.applyUpdate({ sessionId: "s", update: { sessionUpdate: "agent_message_chunk", messageId: "stream", content: { type: "text", text } } }, meta);
-    }
-    legacyRuns.push(now() - t);
-  }
   const ms = median(engineRuns);
   return {
     entries2000: {
@@ -198,61 +192,8 @@ function benchEngine() {
       totalMs: round(ms),
       perChunkUs: round((ms * 1000) / chunks),
       targetMs: 20,
-      legacySessionModelMs: round(median(legacyRuns)),
     },
   };
-}
-
-/* ---------- thread flush / load ---------- */
-
-function transcript(turns) {
-  const e = [];
-  const body = "x".repeat(20000);
-  for (let t = 0; t < turns; t++) {
-    e.push({ id: `u${t}`, kind: "user", ts: t, parts: [{ type: "text", text: "please fix ".repeat(20) }] });
-    e.push({ id: `a${t}`, kind: "agent", ts: t, parts: [{ type: "text", text: "ok ".repeat(700) }] });
-    for (let k = 0; k < 5; k++) {
-      e.push({ id: `t${t}-${k}`, kind: "tool", ts: t, tool: { toolCallId: `t${t}-${k}`, kind: "edit", status: "completed", content: [{ type: "diff", path: "/x/a.ts", oldText: body, newText: body + "y" }] } });
-    }
-    if (t % 25 === 0) e.push({ id: `i${t}`, kind: "user", ts: t, parts: [{ type: "image", mimeType: "image/png", data: "A".repeat(400000) }] });
-  }
-  return e;
-}
-
-async function benchThreads() {
-  const { ThreadStore } = bundle("threads", 'export { ThreadStore } from "./src/threads/store";')();
-  const out = {};
-  for (const turns of [50, 200, 500]) {
-    const dir = path.join(tmp, `threads-${turns}`);
-    const entries = transcript(turns);
-    const meta = { id: `t${turns}`, title: "bench", createdAt: 1, updatedAt: 1, agents: ["a"], backing: [] };
-    const store = new ThreadStore(dir);
-    store.put(meta, entries);
-    let t = now();
-    await store.flush();
-    const flushMs = now() - t;
-    // A second flush after one more turn: today every flush rewrites the whole thread.
-    entries.push({ id: "extra", kind: "user", ts: 0, parts: [{ type: "text", text: "one more" }] });
-    store.setEntries(meta.id, entries);
-    t = now();
-    await store.flush();
-    const reflushMs = now() - t;
-    const fresh = new ThreadStore(dir);
-    await fresh.load();
-    t = now();
-    const loaded = await fresh.entriesOf(meta.id);
-    const loadMs = now() - t;
-    if (loaded.length !== entries.length) throw new Error("threads bench: load lost entries");
-    const file = fs.readdirSync(path.join(dir, "threads")).find((f) => f.endsWith(".json"));
-    out[`turns${turns}`] = {
-      entries: entries.length,
-      fileMiB: round(fs.statSync(path.join(dir, "threads", file)).size / 1048576),
-      flushMs: round(flushMs),
-      flushAfterOneTurnMs: round(reflushMs),
-      loadMs: round(loadMs),
-    };
-  }
-  return out;
 }
 
 /* ---------- snapshot per turn on a large repo (--repo) ---------- */
@@ -280,51 +221,6 @@ function makeRepo(dir, n) {
   return true;
 }
 
-async function benchSnapshots(files, existing) {
-  const repo = existing ? path.resolve(existing) : path.join(os.tmpdir(), `shipwreck-bench-repo-${files}`);
-  let t = now();
-  const built = existing ? false : makeRepo(repo, files);
-  const repoSetupMs = now() - t;
-  const { Snapshotter } = bundle("snapshots", 'export { Snapshotter } from "./src/snapshots";')();
-  const snap = new Snapshotter(path.join(tmp, "snapstore"), async () => "git");
-  const time = async (fn) => {
-    const s = now();
-    const r = await fn();
-    return [r, round(now() - s)];
-  };
-  const [s1, firstTakeMs] = await time(() => snap.take(repo));
-  const [s2, steadyTakeMs] = await time(() => snap.take(repo));
-  const tracked = cp.execFileSync("git", ["ls-files", "-z"], { cwd: repo, maxBuffer: 1 << 28 }).toString().split("\0").filter(Boolean);
-  const edited = [];
-  for (let i = 0; i < 20; i++) {
-    const f = tracked[(i * 2477) % tracked.length];
-    edited.push(f);
-    fs.appendFileSync(path.join(repo, f), `// edit ${i}\n`);
-  }
-  for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(repo, `new${i}.ts`), "export {}\n");
-  try {
-    const [s3, takeAfterEditsMs] = await time(() => snap.take(repo));
-    if (!s1 || !s2 || !s3) throw new Error("snapshot bench: take returned nothing");
-    const [changes, diffMs] = await time(() => snap.diff(s2, s3));
-    const [, read20Ms] = await time(async () => {
-      for (const f of edited) await snap.read(s2, f);
-    });
-    return {
-      files: tracked.length,
-      repoSetupMs: built ? round(repoSetupMs) : "reused",
-      firstTakeMs,
-      steadyTakeMs,
-      takeAfter20EditsAnd5NewMs: takeAfterEditsMs,
-      diffMs,
-      changedFiles: changes.length,
-      read20FilesMs: read20Ms,
-      perTurnMs: round(steadyTakeMs + takeAfterEditsMs + diffMs),
-    };
-  } finally {
-    cp.execFileSync("git", ["checkout", "--", "."], { cwd: repo });
-    for (let i = 0; i < 5; i++) fs.rmSync(path.join(repo, `new${i}.ts`), { force: true });
-  }
-}
 
 /* ---------- IDE MCP server per session ---------- */
 
@@ -343,9 +239,9 @@ function rssMiB(pid) {
 }
 
 /*
- * What an agent session pays to reach the editor's tools: 0.1.2 spawns the
- * stdio bridge for every session (`node ideBridge.js` → local socket); 0.2.0
- * hands HTTP-capable agents a URL on the window's one HTTP server. Measured
+ * What an agent session pays to reach the editor's tools: the stdio bridge
+ * (`node ideBridge.js` → local socket, one process per session; 0.1.2 used it
+ * for every agent) next to a URL on the window's one HTTP server. Measured
  * from "session starts" to the first tools/list answer. The hung-tool row
  * runs the real 10 s budget against a provider that never answers.
  */
@@ -353,23 +249,26 @@ async function benchIde() {
   const load = bundle(
     "ide",
     [
-      'export { IdeToolsServer } from "./src/ide/server";',
+      'export { McpStdioServer } from "./src/ide/server/stdio";',
       'export { McpDispatcher } from "./src/ide/protocol";',
       'export { McpHttpServer } from "./src/ide/server/http";',
     ].join("\n"),
   );
-  const { IdeToolsServer, McpDispatcher, McpHttpServer } = load();
+  const { McpStdioServer, McpDispatcher, McpHttpServer } = load();
   const bridge = path.join(tmp, "ideBridge.js");
   esbuild.buildSync({ entryPoints: [path.join(root, "src/ideBridge.ts")], bundle: true, platform: "node", format: "cjs", target: "node20", outfile: bridge, logLevel: "error" });
   const list = { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} };
   const runs = 5;
 
-  // 0.1.2: one bridge process per session.
-  const legacy = new IdeToolsServer(bridge, "bench");
+  // stdio (agents without MCP over HTTP, and what 0.1.2 did for every agent): one bridge process per session.
+  const hung = { name: "hung", description: "", inputSchema: { type: "object" }, run: () => new Promise(() => undefined) };
+  const dispatcher = new McpDispatcher(() => [hung], { name: "bench", version: "0", instructions: "" });
+  const stdio = new McpStdioServer(dispatcher, { bridgePath: bridge });
+  await stdio.start();
   const stdioMs = [];
   const stdioRss = [];
   for (let i = 0; i < runs; i++) {
-    const spec = legacy.mcpServer();
+    const spec = stdio.spec(`stdio-${i}`);
     const t = now();
     const child = cp.spawn(spec.command, spec.args, {
       env: { ...process.env, ...Object.fromEntries(spec.env.map((e) => [e.name, e.value])) },
@@ -385,11 +284,9 @@ async function benchIde() {
     child.stdin.end();
     await new Promise((r) => child.once("exit", r));
   }
-  legacy.dispose();
+  stdio.dispose();
 
-  // 0.2.0: one HTTP server per window; a session is a URL.
-  const hung = { name: "hung", description: "", inputSchema: { type: "object" }, run: () => new Promise(() => undefined) };
-  const dispatcher = new McpDispatcher(() => [hung], { name: "bench", version: "0", instructions: "" });
+  // HTTP: one server per window; a session is a URL.
   const server = new McpHttpServer(dispatcher);
   const bindStart = now();
   await server.start();
@@ -419,8 +316,8 @@ async function benchIde() {
 
   return {
     perSession: {
-      before: { transport: "stdio bridge (0.1.2)", processesSpawned: 1, firstToolsListMs: round(median(stdioMs)), bridgeRssMiB: rss.length ? median(rss) : "unavailable" },
-      after: { transport: "http (HTTP-capable agents)", processesSpawned: 0, firstToolsListMs: round(median(httpMs)), bridgeRssMiB: 0 },
+      stdio: { transport: "stdio bridge (agents without MCP over HTTP; every agent in 0.1.2)", processesSpawned: 1, firstToolsListMs: round(median(stdioMs)), bridgeRssMiB: rss.length ? median(rss) : "unavailable" },
+      http: { transport: "http (HTTP-capable agents)", processesSpawned: 0, firstToolsListMs: round(median(httpMs)), bridgeRssMiB: 0 },
       oneTimeHttpBindMs: round(bindMs),
     },
     hungToolCall: { budgetMs: 10000, errorAfterMs: round(hungMs), isError: hungAnswer.result?.isError === true },
@@ -543,11 +440,7 @@ function stage(name, fn) {
     markdownStreaming: stage("markdown", benchMarkdown),
     storeApply1000Chunks: stage("store", benchStore),
     engineReduce10000Chunks: stage("engine", benchEngine),
-    threads: await stage("threads", benchThreads),
     threadsJournal: await stage("journal", () => storage.benchThreadsJournal({ bundle, tmp, round, median, now })),
-    snapshotPerTurn: flag("--repo") || option("--repo-files") || option("--repo-dir")
-      ? await stage("snapshots", () => benchSnapshots(Number(option("--repo-files") ?? 50000), option("--repo-dir")))
-      : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
     agentLaunch: await stage("agent launch", benchAgents),
     changeTracking: flag("--repo") || option("--repo-files") || option("--repo-dir")
       ? await stage("tracker", () => {
