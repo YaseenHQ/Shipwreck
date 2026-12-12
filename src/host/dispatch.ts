@@ -269,7 +269,7 @@ export function createDispatcher(d: DispatchDeps): (msg: ViewMsg, from: ViewCont
         return undefined;
       case "command.run":
         if (!msg.command.startsWith("shipwreck.")) throw new Error(`Not a Shipwreck command: ${msg.command}`);
-        await vscode.commands.executeCommand(msg.command);
+        await vscode.commands.executeCommand(msg.command, ...(msg.arg === undefined ? [] : [msg.arg]));
         return undefined;
 
       case "hello":

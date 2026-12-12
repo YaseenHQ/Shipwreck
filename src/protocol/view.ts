@@ -159,7 +159,7 @@ export type ViewMsg =
   /** The user is about to send (composer focus): the host may start the agent (`shipwreck.prewarm`). */
   | { type: "intent"; requestId?: string }
   /** Run a notice's `action.command`; only Shipwreck's own commands are accepted. */
-  | { type: "command.run"; command: string; requestId?: string }
+  | { type: "command.run"; command: string; arg?: string; requestId?: string }
   /** Chat actions; `threadId` defaults to the view's thread. */
   | (ChatAction & { requestId?: string; threadId?: string });
 

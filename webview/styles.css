@@ -3628,3 +3628,6 @@ body.vscode-high-contrast :focus-visible,body.vscode-high-contrast-light :focus-
     outline-offset:1px
   }
 }
+.notice-action,.toast-action {
+  flex:none
+}

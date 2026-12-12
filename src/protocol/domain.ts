@@ -393,6 +393,13 @@ export type DomainEvent =
 /** `${kind}:${id}`. IDs are unique per kind only (spec), so the kind is part of the key. */
 export type EntryKey = string;
 
+/** A notice's button: runs a `shipwreck.*` command, passing `arg` when set. */
+export interface NoticeAction {
+  label: string;
+  command: string;
+  arg?: string;
+}
+
 /** Content-addressed out-of-line data (diff bodies, large outputs); fetched with `blob.get`. */
 export interface BlobRef {
   /** Lowercase hex sha256 of the bytes. */
@@ -552,7 +559,14 @@ export type Entry = EntryBase &
         canCancel: boolean;
       }
     | { kind: "session_message"; messageId: string; from: string; to: string; parts: Part[] }
-    | { kind: "notice"; level: "info" | "warning" | "error"; text: string; description?: string }
+    | {
+        kind: "notice";
+        level: "info" | "warning" | "error";
+        text: string;
+        description?: string;
+        /** A button that runs a Shipwreck command (with `arg`, such as the thread id). */
+        action?: NoticeAction;
+      }
     | { kind: "compaction"; compactionId: string; status: string; summary?: Part[]; error?: string }
     | { kind: "changes"; turnId: string; files: ChangedFile[] }
     /** Agent switch inside a thread, with the context handed to the new agent. */

@@ -620,6 +620,7 @@ export class SessionRegistry {
           level: "error",
           text: `The agent stopped${x.code !== null ? ` (exit code ${x.code})` : x.signal ? ` (${x.signal})` : ""}.`,
           ...(detail ? { description: detail } : {}),
+          action: { label: "Restart", command: "shipwreck.restartThread", arg: thread.threadId },
           ts: this.d.clock.now(),
         }),
       );

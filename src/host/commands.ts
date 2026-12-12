@@ -169,6 +169,12 @@ export function registerCommands(d: CommandDeps): vscode.Disposable[] {
     reg("shipwreck.stopAgents", async () => {
       for (const a of d.agents.descriptors()) if (d.pool.get(a.id)) await d.pool.stop(a.id);
     }),
+    /** Start the chat's agent again and resume its session (the crash notice's button). */
+    reg("shipwreck.restartThread", async (threadId?: string) => {
+      const id = threadId ?? focusedThread();
+      const agentId = id && wb.agentOf(id);
+      if (id && agentId) await wb.attach(id, agentId);
+    }),
     /** A chat in its own editor tab (the one already showing it, if any). */
     reg("shipwreck.openThreadInTab", (threadId?: string) => {
       if (threadId && !revealPanel(controller, threadId)) newTab(threadId);

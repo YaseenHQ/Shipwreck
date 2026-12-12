@@ -387,6 +387,26 @@ describe("session flow", () => {
     await completeTurn(view, "A", "still here");
   });
 
+  it("the crash notice's Restart button starts the agent again and resumes the open chat", async () => {
+    const { view } = await chatWith(["A"]);
+    await connected(view, "custom:A");
+    await completeTurn(view, "A", "alpha");
+    const alpha = view.screen.activeThreadId!;
+
+    const a = fakeAgents.current.get("A");
+    await a.crash();
+    await until(() => expect(view.screen.session).toBeNull());
+    view.send({ type: "command.run", command: "shipwreck.restartThread", arg: alpha });
+    await until(() => {
+      expect(view.screen.session).toMatchObject({ agentId: "custom:A", sessionId: "A-s1" });
+      expect(view.screen.connection.status).toBe("connected");
+    });
+    expect(a.spawns).toBe(2);
+    expect(a.received("session/resume")).toEqual([expect.objectContaining({ sessionId: "A-s1" })]);
+    expect(view.screen.activeThreadId).toBe(alpha);
+    await completeTurn(view, "A", "still here");
+  });
+
   it("an agent that requires sign-in shows auth_required, and signing in opens the session", async () => {
     host = await startHost({ agents: ["A"] });
     const a = fakeAgents.current.get("A");

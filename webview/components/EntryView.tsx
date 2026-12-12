@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useMemo, useState } from "react";
-import type { Part } from "../../src/protocol/domain";
+import type { NoticeAction, Part } from "../../src/protocol/domain";
 import type { ViewEntry } from "../model";
-import { peekEntry, peekKeys, useEntry, useStore } from "../store";
+import { peekEntry, peekKeys, post, useEntry, useStore } from "../store";
 import { PartsView } from "./Parts";
 import { ToolCallCard } from "./ToolCall";
 import { ElicitationCard, PermissionCard, PlanCard, SubagentCard } from "./Cards";
@@ -134,7 +134,7 @@ function Disclosure({ line, body }: { line: React.ReactNode; body: string }): Re
   );
 }
 
-function Notice({ level, text, description }: { level: string; text: string; description?: string }): React.JSX.Element {
+function Notice({ level, text, description, action }: { level: string; text: string; description?: string; action?: NoticeAction }): React.JSX.Element {
   return (
     <div className={`row-head notice ${level}`} role={level === "error" ? "alert" : undefined}>
       <span className="row-ic notice-ic">{level === "error" || level === "warning" ? <IconWarning size={14} /> : <IconInfo size={14} />}</span>
@@ -142,6 +142,11 @@ function Notice({ level, text, description }: { level: string; text: string; des
         <div className="notice-title">{text}</div>
         {description && <div className="notice-desc">{description}</div>}
       </div>
+      {action && (
+        <button className="btn small notice-action" onClick={() => post({ type: "command.run", command: action.command, arg: action.arg })}>
+          {action.label}
+        </button>
+      )}
     </div>
   );
 }
@@ -195,7 +200,7 @@ function EntryBody({ entry, live, threadId }: { entry: ViewEntry; live: boolean;
         </div>
       );
     case "notice":
-      return <Notice level={entry.level} text={entry.text} description={entry.description} />;
+      return <Notice level={entry.level} text={entry.text} description={entry.description} action={entry.action} />;
     case "compaction":
       return (
         <div className="divider marker">

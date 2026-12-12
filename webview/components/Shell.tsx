@@ -394,8 +394,18 @@ export const Notices = memo(function Notices(): React.JSX.Element | null {
       {notices.map((n) => (
         <div key={n.id} className={`toast ${n.level}`} role="status">
           {n.level === "info" ? <IconInfo size={13} /> : <IconWarning size={13} />}
-          {/* A notice's action has no ViewMsg to run it yet (requested from the contract owner). */}
           <span className="toast-text">{n.text}</span>
+          {n.action && (
+            <button
+              className="link-btn toast-action"
+              onClick={() => {
+                post({ type: "command.run", command: n.action!.command });
+                dismissNotice(n.id);
+              }}
+            >
+              {n.action.label}
+            </button>
+          )}
           <button className="chip-x" aria-label="Dismiss" onClick={() => dismissNotice(n.id)}>
             <IconX size={10} />
           </button>

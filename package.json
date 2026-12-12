@@ -265,6 +265,11 @@
         "category": "Shipwreck"
       },
       {
+        "command": "shipwreck.restartThread",
+        "title": "Restart Agent for This Chat",
+        "category": "Shipwreck"
+      },
+      {
         "command": "shipwreck.openThreadInTab",
         "title": "Open Chat in Editor Tab",
         "category": "Shipwreck"

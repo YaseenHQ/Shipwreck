@@ -197,6 +197,13 @@ export async function startHost(o: {
     commands.set(id, cb);
     return new vscode.Disposable(() => commands.delete(id));
   });
+  // executeCommand still records the call, and runs the extension's own commands as VS Code does.
+  const execute = vscode.commands.executeCommand;
+  patch(vscode.commands, "executeCommand", async (id: string, ...args: unknown[]) => {
+    const recorded = await execute(id, ...args);
+    const cb = commands.get(id);
+    return cb ? (cb as (...a: unknown[]) => unknown)(...args) : recorded;
+  });
   patch(w, "registerWebviewViewProvider", (id: string, p: { resolveWebviewView(v: unknown): void }) => {
     providers.set(id, p);
     return new vscode.Disposable(() => providers.delete(id));

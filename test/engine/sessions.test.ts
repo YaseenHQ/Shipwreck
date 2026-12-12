@@ -173,7 +173,11 @@ describe("session registry", () => {
     t.client.exit({ code: 3, stderrTail: "boom\nfatal: out of memory" });
     await expect(answer).resolves.toEqual({ outcome: "cancelled" });
     expect(t.slice()).toBeNull();
-    expect(t.entries().find((e) => e.kind === "notice")).toMatchObject({ text: "The agent stopped (exit code 3).", description: "fatal: out of memory" });
+    expect(t.entries().find((e) => e.kind === "notice")).toMatchObject({
+      text: "The agent stopped (exit code 3).",
+      description: "fatal: out of memory",
+      action: { label: "Restart", command: "shipwreck.restartThread", arg: "T" },
+    });
     expect(t.reg.activity()).toEqual([expect.objectContaining({ state: "failed" })]);
   });
 
