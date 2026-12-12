@@ -1,5 +1,6 @@
 import * as path from "path";
 import * as fs from "fs/promises";
+import { sanitizeSvg, svgIsMono } from "./agents/svg";
 
 export interface IconInfo {
   iconSvg?: string;
@@ -7,31 +8,6 @@ export interface IconInfo {
 }
 
 const MAX_ICON_BYTES = 64 * 1024;
-
-/** Strip active content and external references from an SVG document. */
-export function sanitizeSvg(svg: string): string | undefined {
-  if (!/<svg[\s>]/i.test(svg)) return undefined;
-  let s = svg;
-  s = s.replace(/<script\b[\s\S]*?(<\/script\s*>|\/>)/gi, "");
-  s = s.replace(/<foreignObject\b[\s\S]*?(<\/foreignObject\s*>|\/>)/gi, "");
-  s = s.replace(/\s+on[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, "");
-  s = s.replace(/\b(?:xlink:)?href\s*=\s*(["'])(?!#)[^"']*\1/gi, "");
-  return s;
-}
-
-/** True when the SVG only paints with currentColor / none / absent colors. */
-export function svgIsMono(svg: string): boolean {
-  const ok = (v: string) => !v || v === "currentcolor" || v === "none";
-  for (const m of svg.matchAll(/\b(?:fill|stroke)\s*=\s*"([^"]*)"/gi)) {
-    if (!ok(m[1].trim().toLowerCase())) return false;
-  }
-  for (const m of svg.matchAll(/\bstyle\s*=\s*"([^"]*)"/gi)) {
-    for (const d of m[1].matchAll(/(?:^|;)\s*(?:fill|stroke)\s*:\s*([^;]+)/g)) {
-      if (!ok(d[1].trim().toLowerCase())) return false;
-    }
-  }
-  return true;
-}
 
 function safeName(id: string): string {
   return id.replace(/[^\w.-]/g, "_");

@@ -32,14 +32,13 @@ const ok = (body: Buffer): HttpResponse => ({ status: 200, contentLength: body.l
 
 function server(routes: Record<string, Route>): HttpGet & { hits: string[] } {
   const hits: string[] = [];
-  const get = (async (url: URL) => {
+  const get: HttpGet = async (url) => {
     hits.push(url.toString());
     const r = routes[url.toString()];
     if (!r) return { status: 404, body: Readable.from([]) };
     return Buffer.isBuffer(r) ? ok(r) : r();
-  }) as HttpGet & { hits: string[] };
-  get.hits = hits;
-  return get;
+  };
+  return Object.assign(get, { hits });
 }
 
 const binaryAgent = (id: string, version: string, target: RegistryBinaryTarget): RegistryAgent => ({
