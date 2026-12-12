@@ -70,6 +70,7 @@ export class RegistryStore {
   private docSha: string | undefined;
   private loaded = false;
   private inflight: Promise<void> | undefined;
+  private inflightReason: RevalidateReason | undefined;
   private lastError: string | undefined;
   private meta: Meta | undefined;
 
@@ -126,10 +127,20 @@ export class RegistryStore {
     }
   }
 
-  /** Revalidate when the cache is stale for `reason`. Never rejects. */
+  /**
+   * Revalidate when the cache is stale for `reason`. Never rejects. Joins a
+   * check in flight; a forced check waits for a non-forced one, then runs.
+   */
   revalidate(reason: RevalidateReason): Promise<void> {
     this.loadOnce();
-    return (this.inflight ??= this.check(reason).finally(() => (this.inflight = undefined)));
+    if (this.inflight && reason === "force" && this.inflightReason !== "force") {
+      return this.inflight.then(() => this.revalidate("force"));
+    }
+    if (!this.inflight) {
+      this.inflightReason = reason;
+      this.inflight = this.check(reason).finally(() => (this.inflight = undefined));
+    }
+    return this.inflight;
   }
 
   private async check(reason: RevalidateReason): Promise<void> {

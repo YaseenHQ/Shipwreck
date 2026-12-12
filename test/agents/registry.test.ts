@@ -127,6 +127,10 @@ describe("RegistryStore", () => {
     await other.revalidate("view");
     expect(net.calls).toHaveLength(1);
     expect(other.agents()).toHaveLength(9);
+
+    // A forced check that arrives while a skipped one is in flight still goes out.
+    await Promise.all([other.revalidate("picker"), other.revalidate("force")]);
+    expect(net.calls).toHaveLength(2);
   });
 
   it("revalidates with If-None-Match; a 304 or an unchanged 200 rewrites no body and fires nothing", async () => {
