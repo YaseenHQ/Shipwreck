@@ -76,7 +76,7 @@ describe("session flow (0.1.2 characterization)", () => {
     const a = fakeAgents.current.get("A");
     expect(a.spawns).toBe(1);
     expect(a.received("initialize")).toHaveLength(1);
-    expect(a.received("initialize")[0]).toMatchObject({ protocolVersion: 1, clientCapabilities: expect.anything() });
+    expect(a.received("initialize")[0]).toMatchObject({ protocolVersion: 2, clientCapabilities: expect.anything() }); // v2 offered first since 0.2.0
     const [created] = a.received("session/new");
     expect(created).toMatchObject({ cwd: fake.workspaceFolders[0].uri.fsPath, mcpServers: [] });
     expect(view.screen.session?.sessionId).toBe("A-s1");
