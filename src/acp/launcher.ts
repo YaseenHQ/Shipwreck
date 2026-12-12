@@ -174,7 +174,8 @@ export function createAgentLauncher(deps: LauncherDeps): AgentLauncher {
 }
 
 async function stop(w: Wiring): Promise<void> {
-  await w.channel.end();
+  // Not awaited: a stuck agent never drains queued frames; the kill ends it.
+  void w.channel.end();
   if (w.process) await w.process.kill();
 }
 

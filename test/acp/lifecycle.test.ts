@@ -149,6 +149,11 @@ describe("pool limits and crashes (L2)", () => {
 });
 
 describe("shutdown and terminals (L2, L4)", () => {
+  // The tests below spawn real processes, contained the way the extension does it.
+  const exe = path.resolve("dist", `shipwreck-launch-${process.arch}.exe`);
+  const launcherExe = process.platform === "win32" && fs.existsSync(exe) ? exe : null;
+  const fakeAgent = path.resolve("test", "fakes", "fake-agent.mjs");
+
   it("shutdown ends the stream and reports a requested exit", async () => {
     const f = fakeLaunch();
     const client = await f.launch();
@@ -158,21 +163,18 @@ describe("shutdown and terminals (L2, L4)", () => {
   });
 
   it("contains a spawned agent: v1 callbacks, terminal kill on cancel, and no survivors after shutdown", async () => {
-    // The only test in test/acp that spawns processes.
-    const exe = path.resolve("dist", `shipwreck-launch-${process.arch}.exe`);
     const files = new Map([["/w/a.txt", "hi"]]);
     const order: string[] = [];
     const launcher = createAgentLauncher({
       clientInfo: { name: "shipwreck-test", version: "0.0.0" },
-      launcherExe: process.platform === "win32" && fs.existsSync(exe) ? exe : null,
+      launcherExe,
       fs: {
         readTextFile: (p) => Promise.resolve(files.get(p) ?? ""),
         writeTextFile: (p, c) => (order.push(`write ${p}`), files.set(p, c), Promise.resolve()),
       },
     });
     const h: ClientHandlers = { ...allowAll, beforeWrite: (_s, p) => (order.push(`before ${p}`), Promise.resolve()) };
-    const fake = path.resolve("test", "fakes", "fake-agent.mjs");
-    const client = await launcher.launch({ command: process.execPath, args: [fake, "--versions=1", "--ignore-eof", "--grandchild"] }, process.cwd(), h);
+    const client = await launcher.launch({ command: process.execPath, args: [fakeAgent, "--versions=1", "--ignore-eof", "--grandchild"] }, process.cwd(), h);
     expect(client.protocol).toBe(1);
     const rec = record(client);
     const { sessionId } = await client.newSession({ cwd: process.cwd(), mcpServers: [] });
@@ -207,5 +209,22 @@ describe("shutdown and terminals (L2, L4)", () => {
     };
     for (let i = 0; i < 20 && alive(grandchild); i++) await new Promise((r) => setTimeout(r, 50));
     expect(alive(grandchild)).toBe(false);
+  });
+
+  it("stops an agent that stopped reading stdin with a large frame still queued", async () => {
+    const launcher = createAgentLauncher({ clientInfo: { name: "shipwreck-test", version: "0.0.0" }, launcherExe });
+    const client = await launcher.launch({ command: process.execPath, args: [fakeAgent, "--versions=1"] }, process.cwd(), allowAll);
+    const a = await client.newSession({ cwd: process.cwd(), mcpServers: [] });
+    const b = await client.newSession({ cwd: process.cwd(), mcpServers: [] });
+    await client.prompt(a.sessionId, [{ type: "text", text: "hang" }], { idempotencyKey: "1" });
+    await new Promise((r) => setTimeout(r, 300));
+    // Far more than a pipe buffer: this write can never finish.
+    await client.prompt(b.sessionId, [{ type: "text", text: "x".repeat(4 * 1024 * 1024) }], { idempotencyKey: "2" });
+
+    const exit = new Promise<AgentExit>((r) => client.onExit(r));
+    const t0 = Date.now();
+    await client.shutdown({ graceMs: 300 });
+    expect(Date.now() - t0).toBeLessThan(1600);
+    expect(await exit).toMatchObject({ requested: true });
   });
 });

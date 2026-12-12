@@ -616,6 +616,14 @@ async function runV1Turn(
       await say(`read:${read.content} exit:${exit.exitCode} out:${out.output}`);
       return { stopReason: "end_turn" };
     }
+    case "hang": {
+      // A stuck agent: the event loop is blocked, so stdin is no longer read.
+      const until = Date.now() + 60_000;
+      while (Date.now() < until) {
+        /* busy */
+      }
+      return { stopReason: "end_turn" };
+    }
     case "spawn_and_wait": {
       // A long client terminal the turn never waits out; cancel must kill it.
       await client.request(acp.methods.client.terminal.create, {

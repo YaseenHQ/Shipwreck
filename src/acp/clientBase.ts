@@ -183,13 +183,12 @@ export abstract class BaseClient implements Partial<AgentClient> {
       this.shutdownRequested = true;
       const grace = o?.graceMs ?? SHUTDOWN_GRACE_MS;
       const proc = this.w.process;
-      if (proc) {
-        await this.w.channel.end();
-        await proc.stop(grace);
-      } else {
-        await this.w.channel.end();
-        await Promise.race([this.w.channel.closed, new Promise((r) => setTimeout(r, grace))]);
-      }
+      // Not awaited: closing waits for queued frames to flush, which never
+      // happens if the agent stopped reading. The grace period and the kill
+      // below are what bound shutdown.
+      void this.w.channel.end();
+      if (proc) await proc.stop(grace);
+      else await Promise.race([this.w.channel.closed, new Promise((r) => setTimeout(r, grace))]);
       await this.terminals?.dispose();
       // With a process, its exit already reported the real code; this covers in-memory transports.
       this.exited(null, null);
