@@ -302,6 +302,13 @@ async function benchBundles() {
   return sizes;
 }
 
+/* ---------- agent launch (agents package; the measurement lives in test/agents/bench.ts) ---------- */
+
+function benchAgents() {
+  const load = bundle("agents-bench", 'export { benchAgentLaunch } from "./test/agents/bench";');
+  return load().benchAgentLaunch({ root });
+}
+
 /* ---------- main ---------- */
 
 function stage(name, fn) {
@@ -322,6 +329,7 @@ function stage(name, fn) {
     snapshotPerTurn: flag("--repo") || option("--repo-files") || option("--repo-dir")
       ? await stage("snapshots", () => benchSnapshots(Number(option("--repo-files") ?? 50000), option("--repo-dir")))
       : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
+    agentLaunch: await stage("agent launch", benchAgents),
     bundles: await stage("bundles", benchBundles),
   };
   const json = JSON.stringify(result, null, 2);
