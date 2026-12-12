@@ -102,9 +102,10 @@ async function main() {
   const mit = fs.readFileSync(path.join(root, "node_modules/react/LICENSE"), "utf8");
   const permission = mit.indexOf("Permission is hereby granted");
   if (permission === -1) throw new Error("Cannot find the MIT license terms");
-  const phosphor = packages.find((pkg) => pkg.name === "@phosphor-icons/react");
-  const iconLicense = phosphor?.files.find((file) => /^LICENSE$/i.test(file.name));
-  if (!iconLicense) throw new Error("Cannot find the Phosphor icon asset license");
+  // The webview inlines its icon paths, so the package is not in the bundle; read its license directly.
+  const iconLicensePath = path.join(root, "node_modules/@phosphor-icons/react/LICENSE");
+  if (!fs.existsSync(iconLicensePath)) throw new Error("Cannot find the Phosphor icon asset license");
+  const iconLicense = { text: fs.readFileSync(iconLicensePath, "utf8") };
   sections.push(
     "## DOMPurify license election",
     "DOMPurify is offered under MPL-2.0 OR Apache-2.0. Shipwreck elects Apache-2.0 for its bundled copy. The Apache license text is reproduced in DOMPurify's LICENSE section above. The alternative MPL text is retained there for completeness.",
