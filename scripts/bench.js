@@ -150,6 +150,58 @@ function benchStore() {
   return out;
 }
 
+/* ---------- engine transcript reduce ---------- */
+
+/* 10,000 streamed chunks into a 2,000-entry transcript: the engine reducer
+   (target < 20 ms total) next to the 0.1.x SessionModel on the same stream. */
+function benchEngine() {
+  const { Transcript } = bundle("engine", 'export { Transcript } from "./src/engine/transcript";')();
+  const { SessionModel } = bundle("sessionmodel", 'export { SessionModel } from "./src/sessionModel";')();
+  const size = 2000;
+  const chunks = 10000;
+  const text = "chunk of streamed text. ";
+  const stored = [];
+  for (let i = 0; i < size; i++) {
+    stored.push(i % 2 === 0
+      ? { key: `user_message:u${i}`, kind: "user_message", messageId: `u${i}`, ts: i, parts: [{ type: "text", text: "please fix the failing test ".repeat(4) }] }
+      : { key: `agent_message:a${i}`, kind: "agent_message", messageId: `a${i}`, ts: i, parts: [{ type: "text", text: "Done. ".repeat(60) }] });
+  }
+  const engineRuns = [];
+  for (let r = 0; r < 5; r++) {
+    const tr = new Transcript({ now: () => 0, entries: stored });
+    const t = now();
+    for (let c = 0; c < chunks; c++) {
+      tr.apply({ t: "message.chunk", sessionId: "s", kind: "agent", messageId: "stream", block: { type: "text", text } });
+    }
+    engineRuns.push(now() - t);
+    if (tr.entries.at(-1).parts[0].text.length !== text.length * chunks) throw new Error("engine bench: chunks were lost");
+  }
+  const legacyRuns = [];
+  for (let r = 0; r < 3; r++) {
+    const m = new SessionModel();
+    const meta = { sessionId: "s", agentId: "a", cwd: "/" };
+    for (let i = 0; i < size; i++) {
+      const kind = i % 2 === 0 ? "user_message_chunk" : "agent_message_chunk";
+      m.applyUpdate({ sessionId: "s", update: { sessionUpdate: kind, messageId: `m${i}`, content: { type: "text", text: "x" } } }, meta);
+    }
+    const t = now();
+    for (let c = 0; c < chunks; c++) {
+      m.applyUpdate({ sessionId: "s", update: { sessionUpdate: "agent_message_chunk", messageId: "stream", content: { type: "text", text } } }, meta);
+    }
+    legacyRuns.push(now() - t);
+  }
+  const ms = median(engineRuns);
+  return {
+    entries2000: {
+      chunks,
+      totalMs: round(ms),
+      perChunkUs: round((ms * 1000) / chunks),
+      targetMs: 20,
+      legacySessionModelMs: round(median(legacyRuns)),
+    },
+  };
+}
+
 /* ---------- thread flush / load ---------- */
 
 function transcript(turns) {
@@ -325,6 +377,7 @@ function stage(name, fn) {
     env: { node: process.version, platform: process.platform, arch: process.arch, cpu: os.cpus()[0]?.model.trim(), cpus: os.cpus().length },
     markdownStreaming: stage("markdown", benchMarkdown),
     storeApply1000Chunks: stage("store", benchStore),
+    engineReduce10000Chunks: stage("engine", benchEngine),
     threads: await stage("threads", benchThreads),
     snapshotPerTurn: flag("--repo") || option("--repo-files") || option("--repo-dir")
       ? await stage("snapshots", () => benchSnapshots(Number(option("--repo-files") ?? 50000), option("--repo-dir")))
