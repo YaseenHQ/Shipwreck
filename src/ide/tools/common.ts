@@ -178,21 +178,6 @@ export function changedSpan(before: string, after: string): { start: number; end
   return { start, endBefore: before.length - tail, insert: after.slice(start, after.length - tail) };
 }
 
-/** A CancellationToken that follows the tool's AbortSignal. */
-export function tokenFor(signal: AbortSignal): { token: vscode.CancellationToken; dispose(): void } {
-  const cts = new vscode.CancellationTokenSource();
-  const cancel = () => cts.cancel();
-  if (signal.aborted) cts.cancel();
-  else signal.addEventListener("abort", cancel, { once: true });
-  return {
-    token: cts.token,
-    dispose: () => {
-      signal.removeEventListener("abort", cancel);
-      cts.dispose();
-    },
-  };
-}
-
 /** 1-based line + the symbol's first occurrence on it → a position inside the symbol. */
 export async function symbolPosition(args: Args): Promise<{ uri: vscode.Uri; pos: vscode.Position }> {
   const uri = await resolveUri(str(args, "path", true));
