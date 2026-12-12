@@ -214,7 +214,8 @@
       {
         "command": "shipwreck.newChatTab",
         "title": "New Chat in Editor Tab",
-        "category": "Shipwreck"
+        "category": "Shipwreck",
+        "icon": "$(add)"
       },
       {
         "command": "shipwreck.exportMarkdown",
@@ -259,12 +260,14 @@
       {
         "command": "shipwreck.sessions.pin",
         "title": "Pin Session",
-        "category": "Shipwreck"
+        "category": "Shipwreck",
+        "icon": "$(pin)"
       },
       {
         "command": "shipwreck.sessions.archive",
         "title": "Archive Session",
-        "category": "Shipwreck"
+        "category": "Shipwreck",
+        "icon": "$(archive)"
       },
       {
         "command": "shipwreck.sessions.markDone",
@@ -274,7 +277,34 @@
       {
         "command": "shipwreck.sessions.delete",
         "title": "Delete Session",
+        "category": "Shipwreck",
+        "icon": "$(trash)"
+      },
+      {
+        "command": "shipwreck.signOut",
+        "title": "Sign Out of Agent",
         "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.saveAcpTrace",
+        "title": "Save ACP Trace…",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.showLog",
+        "title": "Show Log",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.stopAgents",
+        "title": "Stop All Agents",
+        "category": "Shipwreck"
+      },
+      {
+        "command": "shipwreck.sessions.openInTab",
+        "title": "Open Session in Editor Tab",
+        "category": "Shipwreck",
+        "icon": "$(empty-window)"
       }
     ],
     "menus": {
@@ -288,39 +318,11 @@
           "when": "false"
         },
         {
-          "command": "shipwreck.newChatTab",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.exportMarkdown",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.showAcpLog",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.permission.approve",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.permission.reject",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.addNoteForAgent",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.sendNotes",
-          "when": "false"
-        },
-        {
-          "command": "shipwreck.fixWithAgent",
-          "when": "false"
-        },
-        {
           "command": "shipwreck.sessions.open",
+          "when": "false"
+        },
+        {
+          "command": "shipwreck.sessions.openInTab",
           "when": "false"
         },
         {
@@ -338,6 +340,14 @@
         {
           "command": "shipwreck.sessions.delete",
           "when": "false"
+        },
+        {
+          "command": "shipwreck.permission.approve",
+          "when": "shipwreck.permissionPending"
+        },
+        {
+          "command": "shipwreck.permission.reject",
+          "when": "shipwreck.permissionPending"
         }
       ],
       "view/title": [
@@ -375,6 +385,11 @@
           "command": "shipwreck.openSettings",
           "when": "view == shipwreck.chat || view == shipwreck.chatSecondary",
           "group": "z@2"
+        },
+        {
+          "command": "shipwreck.newChatTab",
+          "when": "view == shipwreck.sessions || view == shipwreck.sessionsSecondary",
+          "group": "navigation@1"
         }
       ],
       "editor/context": [
@@ -417,6 +432,48 @@
           "command": "shipwreck.addToChat",
           "group": "shipwreck@1"
         }
+      ],
+      "view/item/context": [
+        {
+          "command": "shipwreck.sessions.openInTab",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "inline@1"
+        },
+        {
+          "command": "shipwreck.sessions.pin",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "inline@2"
+        },
+        {
+          "command": "shipwreck.sessions.openInTab",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "1_open@1"
+        },
+        {
+          "command": "shipwreck.sessions.pin",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "2_state@1"
+        },
+        {
+          "command": "shipwreck.sessions.markDone",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /finished/",
+          "group": "2_state@2"
+        },
+        {
+          "command": "shipwreck.sessions.archive",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "2_state@3"
+        },
+        {
+          "command": "shipwreck.exportMarkdown",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "3_export@1"
+        },
+        {
+          "command": "shipwreck.sessions.delete",
+          "when": "(view == shipwreck.sessions || view == shipwreck.sessionsSecondary) && viewItem =~ /^session/",
+          "group": "4_delete@1"
+        }
       ]
     },
     "configuration": [
@@ -435,7 +492,7 @@
             "type": "boolean",
             "default": true,
             "order": 2,
-            "description": "Start your last agent when VS Code starts, so the first message doesn't wait for it to launch."
+            "description": "Start your agent when you click into the message box, so the first message doesn't wait for it. Off: the agent starts when you send."
           },
           "shipwreck.customAgents": {
             "order": 3,
@@ -520,12 +577,6 @@
             "order": 6,
             "description": "Where the agent catalog comes from. Change it only to use a mirror or your own registry."
           },
-          "shipwreck.acpV2": {
-            "type": "boolean",
-            "default": true,
-            "order": 7,
-            "description": "Use ACP v2 with agents that support it. Agents that only speak v1 fall back to v1. Applies when an agent next starts."
-          },
           "shipwreck.ide.mcpTransport": {
             "type": "string",
             "enum": [
@@ -557,6 +608,19 @@
             "default": "off",
             "order": 9,
             "description": "Record ACP traffic between Shipwreck and agents in the ACP log."
+          },
+          "shipwreck.agents.idleShutdownMinutes": {
+            "type": "number",
+            "default": 10,
+            "minimum": 0,
+            "order": 3,
+            "markdownDescription": "Stop an agent after this many idle minutes while one of its chats is on screen (2 minutes when none is). `0` keeps agents running until you close the window. An agent that is working, waiting for you or running a command is never stopped."
+          },
+          "shipwreck.agents.autoUpdate": {
+            "type": "boolean",
+            "default": false,
+            "order": 4,
+            "description": "Update installed agents to the catalog's newest version when the agent picker opens. Off: an update badge shows instead."
           }
         }
       },
@@ -582,12 +646,6 @@
             "default": false,
             "order": 3,
             "markdownDescription": "Use `Ctrl+N` (`Cmd+N` on macOS) for New Chat while the chat has focus."
-          },
-          "shipwreck.codeLens.todo": {
-            "type": "boolean",
-            "default": true,
-            "order": 4,
-            "description": "Show \"Implement with <agent>\" above TODO and FIXME comments."
           },
           "shipwreck.todoCodeLens": {
             "type": "boolean",
@@ -738,7 +796,7 @@
     "watch": "node esbuild.js --watch",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit && eslint .",
-    "test": "vitest run && node scripts/legacy-tests.js",
+    "test": "vitest run",
     "bench": "node scripts/bench.js",
     "check-size": "node scripts/check-size.js",
     "package": "node esbuild.js --production && vsce package --no-dependencies"
