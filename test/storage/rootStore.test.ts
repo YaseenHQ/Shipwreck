@@ -18,13 +18,43 @@ describe("folder baseline", () => {
     const first = new RootStore(repo, base, git);
     await first.open();
     first.dispose();
-    expect(first.lastScanHashed).toBe(3);
+    // Only the untracked file is read: git vouches for the two committed ones.
+    expect(first.lastScanHashed).toBe(1);
 
     const second = new RootStore(repo, base, git);
     await second.open();
     second.dispose();
     expect(second.lastScanHashed).toBe(0);
     expect([...second.baseline.values()].map((s) => s.id).sort()).toEqual([...first.baseline.values()].map((s) => s.id).sort());
+  });
+});
+
+describe("first scan", () => {
+  it("takes unchanged tracked files from git and reads only the ones git cannot vouch for", async () => {
+    const crlf = "one\r\ntwo\r\n";
+    const repo = makeRepo({ "clean.ts": "clean\n", "edited.ts": "aaaa\n", "hidden.ts": "hide\n", "crlf.txt": crlf }, { "core.autocrlf": "true" });
+    const old = new Date(Date.now() - 60_000);
+    for (const rel of ["clean.ts", "edited.ts", "hidden.ts", "crlf.txt"]) fs.utimesSync(path.join(repo, rel), old, old);
+    git(repo, "update-index", "--refresh");
+    // Same size as before, so only git's own stat check can tell it changed.
+    write(repo, "edited.ts", "bbbb\n");
+    // Git is told to ignore edits to this one, so its index entry cannot be trusted.
+    git(repo, "update-index", "--assume-unchanged", "hidden.ts");
+    write(repo, "hidden.ts", "seen\n");
+    fs.utimesSync(path.join(repo, "hidden.ts"), old, old);
+
+    const store = new RootStore(repo, tempDir("store"), new GitRunner(findGit));
+    await store.open();
+    store.dispose();
+    const ids = Object.fromEntries([...store.baseline.values()].map((s) => [path.basename(s.abs), s.id]));
+    expect(ids).toEqual({
+      "clean.ts": blobId(Buffer.from("clean\n")),
+      "edited.ts": blobId(Buffer.from("bbbb\n")),
+      "hidden.ts": blobId(Buffer.from("seen\n")),
+      // The index holds the file with LF endings; the baseline must be the bytes on disk.
+      "crlf.txt": blobId(Buffer.from(crlf)),
+    });
+    expect(store.lastScanHashed).toBe(3);
   });
 });
 

@@ -21,6 +21,7 @@ import { DIRTY_LIMIT, DirtySet } from "./watcher";
 /** Files larger than this are tracked by id only; their contents are not kept for Undo. */
 export const MAX_STORED_BYTES = 8 * 1024 * 1024;
 const SCAN_CONCURRENCY = 32;
+const STAT_BATCH = 250;
 const STAT_CACHE_VERSION = 2;
 
 /** Never worth tracking in a folder that is not a Git repository. */
@@ -153,46 +154,64 @@ export class RootStore {
     const env = this.listEnv();
     const rels = new Set<string>();
     const indexIds = new Set<string>();
-    if (this.repo) {
-      const staged = (await this.git.run(["-c", "core.quotepath=false", "ls-files", "-s", "-z"], { cwd: this.root, env }))
-        .toString("utf8")
-        .split("\0");
-      for (const rec of staged) {
-        const m = /^(\d+) ([0-9a-f]+) \d\t([\s\S]+)$/.exec(rec);
-        if (!m || m[1] === "160000" || m[1] === "120000") continue;
-        indexIds.add(m[2]);
-        rels.add(m[3]);
-      }
+    /** Tracked files git's own stat check calls unchanged: path to index blob id. */
+    const clean = new Map<string, string>();
+    const list0 = (args: string[]) =>
+      this.git.run(["-c", "core.quotepath=false", "ls-files", ...args, "-z"], { cwd: this.root, env }).then((b) => b.toString("utf8").split("\0"));
+    const [staged, modified, others, cache] = await Promise.all([
+      this.repo ? list0(["-s", "-v"]) : [],
+      this.repo ? list0(["-m"]) : [],
+      list0(["-o", "--exclude-standard"]),
+      this.loadStatCache(),
+    ]);
+    const changed = new Set(modified);
+    for (const rec of staged) {
+      // "H" is a plain tracked file; lower case (assume unchanged) and "S" (skip worktree) hide edits from git.
+      const m = /^(\S) (\d+) ([0-9a-f]+) (\d)\t([\s\S]+)$/.exec(rec);
+      if (!m || m[2] === "160000" || m[2] === "120000") continue;
+      indexIds.add(m[3]);
+      rels.add(m[5]);
+      if (m[1] === "H" && m[4] === "0" && !changed.has(m[5]) && !cache.has(m[5])) clean.set(m[5], m[3]);
     }
-    const others = (await this.git.run(["-c", "core.quotepath=false", "ls-files", "-o", "--exclude-standard", "-z"], { cwd: this.root, env }))
-      .toString("utf8")
-      .split("\0");
     for (const r of others) if (r) rels.add(r);
     this.indexIds = indexIds;
-
-    const cache = await this.loadStatCache();
+    const blobSizes = await this.blobSizes(new Set(clean.values()));
     const next = new Map<string, FileState>();
+    const toHash: [string, fs.Stats][] = [];
+    // Stats run in small synchronous batches: per-call async overhead made this
+    // phase about 20 times slower, and a batch blocks for around a millisecond.
     const list = [...rels];
-    let i = 0;
-    let hashed = 0;
-    const worker = async () => {
-      while (i < list.length) {
-        const rel = list[i++];
+    for (let b = 0; b < list.length; b += STAT_BATCH) {
+      if (b > 0) await new Promise<void>((r) => setImmediate(r));
+      for (const rel of list.slice(b, b + STAT_BATCH)) {
         const abs = path.join(this.root, rel);
-        const c = cache.get(rel);
-        let st: fs.Stats;
+        let st: fs.Stats | undefined;
         try {
-          st = await fsp.lstat(abs);
+          st = fs.lstatSync(abs, { throwIfNoEntry: false });
         } catch {
-          continue;
+          /* unreadable: skipped like a missing file */
         }
-        if (!st.isFile()) continue;
+        if (!st?.isFile()) continue;
+        const c = cache.get(rel);
         if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) {
           next.set(pathKey(abs), { abs, id: c.id, size: st.size, mtimeMs: st.mtimeMs });
           continue;
         }
-        hashed++;
-        const s = await this.hashFile(abs);
+        // Git says the file matches its index entry; the size check rules out line-ending and filter conversions.
+        const id = clean.get(rel);
+        if (id !== undefined && blobSizes.get(id) === st.size) {
+          next.set(pathKey(abs), { abs, id, size: st.size, mtimeMs: st.mtimeMs });
+          continue;
+        }
+        toHash.push([abs, st]);
+      }
+    }
+    const hashed = toHash.length;
+    let i = 0;
+    const worker = async () => {
+      while (i < toHash.length) {
+        const [abs, st] = toHash[i++];
+        const s = await this.hashFile(abs, st);
         if (s) next.set(pathKey(abs), s);
       }
     };
@@ -377,6 +396,26 @@ export class RootStore {
     const id = blobId(bytes);
     if (!this.indexIds.has(id) && bytes.length <= MAX_STORED_BYTES) await this.objects.writeBlob(bytes, id);
     return { abs, id, size: bytes.length, mtimeMs: st.mtimeMs };
+  }
+
+  /** Sizes of repository blobs by id; ids git cannot find are left out. */
+  private async blobSizes(ids: Set<string>): Promise<Map<string, number>> {
+    const out = new Map<string, number>();
+    if (!this.repo || ids.size === 0) return out;
+    try {
+      const res = await this.git.run(["cat-file", "--batch-check=%(objectname) %(objectsize)"], {
+        cwd: this.root,
+        env: cleanGitEnv({ GIT_NO_LAZY_FETCH: "1" }),
+        input: Buffer.from([...ids].join("\n") + "\n"),
+      });
+      for (const line of res.toString("utf8").split("\n")) {
+        const m = /^([0-9a-f]+) (\d+)$/.exec(line);
+        if (m) out.set(m[1], Number(m[2]));
+      }
+    } catch {
+      /* every file is hashed instead */
+    }
+    return out;
   }
 
   /** A blob's raw bytes from this store or the repository it borrows from; null when gone. */
