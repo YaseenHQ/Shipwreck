@@ -143,6 +143,8 @@ export interface ExtensionHost {
   commandIds(): string[];
   /** Network requests attempted. */
   fetches: string[];
+  /** Tell the extension that settings under `section` changed (set `fake.config` first). */
+  fireConfigChange(section: string): void;
   /** Global state, as later sessions would see it. */
   globalState: Memento;
   storageDir: string;
@@ -209,6 +211,9 @@ export async function startHost(o: {
     return new vscode.Disposable(() => providers.delete(id));
   });
 
+  const configChanged = new vscode.EventEmitter<{ affectsConfiguration(s: string): boolean }>();
+  patch(vscode.workspace, "onDidChangeConfiguration", configChanged.event);
+
   const panels: FakeChatView[] = [];
   patch(w, "createWebviewPanel", (viewType: string) => {
     const p = new FakeChatView(viewType);
@@ -237,6 +242,9 @@ export async function startHost(o: {
     panels,
     globalState,
     storageDir,
+    fireConfigChange(section) {
+      configChanged.fire({ affectsConfiguration: (s) => s === section || s.startsWith(`${section}.`) || section.startsWith(`${s}.`) });
+    },
     openView(viewId = "shipwreck.chatSecondary") {
       const provider = providers.get(viewId);
       if (!provider) throw new Error(`no provider for ${viewId}`);

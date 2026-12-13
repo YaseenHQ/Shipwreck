@@ -27,6 +27,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 - Installed `npx` and `uvx` agents start directly instead of through `npx` or `uvx` on every launch, so they start faster.
 - The catalog is fetched when you open Shipwreck, not at startup, and icons load from disk instead of riding along with every update. Installed agents show an update badge; turn on `shipwreck.agents.autoUpdate` to update them when the picker opens.
 - **Sign Out of Agent** clears an agent's sign-in.
+- Signing in again after signing out reconnects the open chat, an agent that reports it was signed out asks you to sign in again, and an agent is never stopped for being idle while you finish signing in. Messages waiting in the queue when an agent stops unexpectedly stay there and go out after **Restart**.
 
 **Chat and edits**
 
