@@ -191,6 +191,7 @@ export const env = {
 
 export const extensions = { getExtension: () => undefined, onDidChange: noopEvent };
 
+export const ExtensionMode = { Production: 1, Development: 2, Test: 3 } as const;
 export const ConfigurationTarget = { Global: 1, Workspace: 2, WorkspaceFolder: 3 } as const;
 export const FileType = { Unknown: 0, File: 1, Directory: 2, SymbolicLink: 64 } as const;
 export const ViewColumn = { Active: -1, Beside: -2, One: 1, Two: 2 } as const;

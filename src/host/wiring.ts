@@ -33,6 +33,8 @@ import { ChatViewProvider, retitlePanels, type PanelDeps } from "./panels";
 import { Workbench } from "./workbench";
 import { registerCommands } from "./commands";
 import { findGit } from "./git";
+import { createTestApi, type TestApi } from "./testApi";
+import { SHUTDOWN_AGENT_GRACE_MS, SHUTDOWN_DEADLINE_MS } from "./shutdown";
 
 const cfg = () => vscode.workspace.getConfiguration("shipwreck");
 
@@ -49,6 +51,8 @@ export interface Host {
   /** Stop every agent (deactivate); resolves within about a second. */
   shutdown(): Promise<void>;
   dispose(): void;
+  /** Only under the test runner: what test/e2e drives. */
+  testApi?: TestApi;
 }
 
 export async function createHost(context: vscode.ExtensionContext): Promise<Host> {
@@ -430,12 +434,17 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   let shut: Promise<void> | undefined;
   const shutdown = () =>
     (shut ??= (async () => {
-      const deadline = new Promise<void>((r) => setTimeout(r, 1500).unref?.());
-      await Promise.race([Promise.allSettled([pool.dispose(), store.dispose(), agents.dispose(), tracker?.flush()]).then(() => undefined), deadline]);
+      const deadline = new Promise<void>((r) => setTimeout(r, SHUTDOWN_DEADLINE_MS).unref?.());
+      const stopped = [pool.dispose({ graceMs: SHUTDOWN_AGENT_GRACE_MS }), store.dispose(), agents.dispose(), tracker?.flush()];
+      await Promise.race([Promise.allSettled(stopped).then(() => undefined), deadline]);
     })());
 
   return {
     shutdown,
+    testApi:
+      context.extensionMode === vscode.ExtensionMode.Test
+        ? createTestApi({ controller, tail: (t) => wb.tail(t), threadState: (t) => wb.threadState(t), badge: () => provider.shownBadge() })
+        : undefined,
     dispose: () => {
       void shutdown();
       for (const s of subs.splice(0).reverse()) {

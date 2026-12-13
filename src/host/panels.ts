@@ -73,6 +73,11 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
     for (const v of this.views) v.badge = this.badge;
   }
 
+  /** The badge number the open sidebar views show (0 for none). */
+  shownBadge(): number {
+    return Math.max(0, ...[...this.views].map((v) => Number(v.badge?.value ?? 0)));
+  }
+
   resolveWebviewView(view: vscode.WebviewView): void {
     const { viewId, subs } = connect(this.d, view.webview, "sidebar", { visible: view.visible, viewType: view.viewType });
     this.views.add(view);

@@ -9,11 +9,12 @@ let host: Host | undefined;
  * start when the user picks one, opens a thread or sends; the catalog is
  * fetched when the agent picker opens.
  */
-export async function activate(context: vscode.ExtensionContext): Promise<void> {
+export async function activate(context: vscode.ExtensionContext): Promise<{ testApi?: Host["testApi"] }> {
   // The chat sits in the secondary sidebar where the editor has one (1.106+).
   void vscode.commands.executeCommand("setContext", "shipwreck.noSecondarySidebar", !supportsSecondarySidebar());
   host = await createHost(context);
   context.subscriptions.push({ dispose: () => host?.dispose() });
+  return { testApi: host.testApi };
 }
 
 /** Stop every agent; VS Code waits for this before the host exits. */

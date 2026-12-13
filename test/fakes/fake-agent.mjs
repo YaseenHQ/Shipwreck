@@ -7,8 +7,8 @@
  *
  * --ignore-eof   keep running after stdin ends (an agent that ignores the
  *                shutdown signal)
- * --grandchild   start a long-lived child process and print its pid to
- *                stderr as `grandchild <pid>`
+ * --grandchild   start a long-lived child process (given this process's
+ *                arguments) and print its pid to stderr as `grandchild <pid>`
  *
  * fakeAgent.ts is bundled once per source version into
  * node_modules/.cache (SDK left external), so no TypeScript loader is needed.
@@ -44,7 +44,8 @@ const { fakeAgent } = await loadFake();
 const acp = await import("@agentclientprotocol/sdk");
 
 if (flag("grandchild")) {
-  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  // The agent's own arguments ride along, so a run can find its grandchildren by them.
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)", "--", ...args], { stdio: "ignore" });
   process.stderr.write(`grandchild ${child.pid}\n`);
 }
 if (flag("ignore-eof")) setInterval(() => {}, 1000);

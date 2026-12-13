@@ -221,12 +221,12 @@ export class AgentPool {
     await this.stopEntry(e, "requested");
   }
 
-  /** Stop every agent in parallel. */
-  async dispose(): Promise<void> {
+  /** Stop every agent in parallel; `graceMs` overrides the pool's grace before the kill. */
+  async dispose(o?: { graceMs?: number }): Promise<void> {
     this.disposed = true;
     await Promise.all([...this.entries.values()].map(async (e) => {
       if (e.state === "starting") await e.starting?.catch(() => undefined);
-      await this.stopEntry(e, "disposed");
+      await this.stopEntry(e, "disposed", o?.graceMs);
     }));
   }
 
@@ -279,14 +279,14 @@ export class AgentPool {
     e.stallTimer = this.clock.setTimeout(check, Math.max(0, stallMs - (this.clock.now() - e.lastTraffic)));
   }
 
-  private stopEntry(e: Entry, reason: "idle" | "evicted" | "requested" | "disposed"): Promise<void> {
+  private stopEntry(e: Entry, reason: "idle" | "evicted" | "requested" | "disposed", graceMs = this.o.graceMs): Promise<void> {
     if (e.stopping) return e.stopping;
     e.state = "stopping";
     e.idleTimer?.dispose();
     e.stallTimer?.dispose();
     e.stopping = (async () => {
       try {
-        await e.client?.shutdown({ graceMs: this.o.graceMs });
+        await e.client?.shutdown({ graceMs });
       } finally {
         for (const s of e.subs) s.dispose();
         if (this.entries.get(e.agentId) === e) this.entries.delete(e.agentId);

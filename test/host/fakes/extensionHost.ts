@@ -146,6 +146,8 @@ export interface ExtensionHost {
   /** Global state, as later sessions would see it. */
   globalState: Memento;
   storageDir: string;
+  /** What `activate` returned. */
+  exports: Awaited<ReturnType<typeof activate>>;
   /** Deactivate; `keepStorage` leaves the storage folder for a later activation. */
   dispose(o?: { keepStorage?: boolean }): Promise<void>;
 }
@@ -159,6 +161,8 @@ export async function startHost(o: {
   config?: Record<string, unknown>;
   globalState?: Memento;
   storageDir?: string;
+  /** `context.extensionMode` (vscode.ExtensionMode); unset by default. */
+  extensionMode?: number;
 }): Promise<ExtensionHost> {
   resetFake();
   const agents = new FakeAgents();
@@ -227,11 +231,13 @@ export async function startHost(o: {
     extensionPath: root,
     subscriptions: [] as { dispose(): unknown }[],
     extension: { id: "yaseen.shipwreck", packageJSON: { version: "0.0.0-test" } },
+    extensionMode: o.extensionMode,
   };
 
-  await activate(context as never);
+  const exports = await activate(context as never);
 
   return {
+    exports,
     agents,
     fetches,
     panels,
