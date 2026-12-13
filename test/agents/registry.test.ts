@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { candidateKeys, detectHost, pickDistribution, type HostInfo } from "../../src/agents/platform";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { candidateKeys, detectHost, linuxGlibc, pickDistribution, type HostInfo } from "../../src/agents/platform";
 import { aliasMap, compareVersions, parseRegistry } from "../../src/agents/registryDoc";
 import { RegistryStore } from "../../src/agents/registryStore";
 
@@ -52,6 +52,20 @@ describe("platform pick", () => {
     expect(pickDistribution(agent("native-bin"), muslX64)).toMatchObject({ kind: "binary", key: "linux-x86_64-musl" });
     expect(pickDistribution(agent("glibc-only"), muslX64)).toMatchObject({ kind: "npx", package: "@example/glibc-only@2.0.1" });
     expect(pickDistribution(agent("x64-only"), muslX64)).toEqual({ kind: "none", reason: "No build for linux-x86_64-musl" });
+  });
+
+  it("tells glibc from musl by ldd and builds the process report only when ldd says neither", () => {
+    const report = vi.fn(() => "2.39");
+    const glibcLdd = "#!/bin/bash\n# This file is part of the GNU C Library.\n";
+    const muslLdd = "#!/bin/sh\nexec /lib/ld-musl-x86_64.so.1 --list \"$@\"\n";
+    expect(linuxGlibc(() => glibcLdd, report)).toBeTruthy();
+    expect(linuxGlibc(() => muslLdd, report)).toBeUndefined();
+    expect(linuxGlibc(() => "\x7fELF...musl libc (x86_64)...", report)).toBeUndefined();
+    expect(report).not.toHaveBeenCalled();
+    expect(linuxGlibc(() => undefined, report)).toBe("2.39");
+    expect(linuxGlibc(() => "#!/bin/sh\necho unknown\n", () => undefined)).toBeUndefined();
+    expect(report).toHaveBeenCalledTimes(1);
+    expect(detectHost("linux", "x64", () => linuxGlibc(() => muslLdd, report)).musl).toBe(true);
   });
 
   it("emulates x86_64 on Windows and macOS arm64 only as a last resort", () => {

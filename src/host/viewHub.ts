@@ -7,7 +7,10 @@
  *   unbound from its thread gets a new `init` with no `tx`.
  * - Transcript ops and slice patches are batched once per frame. Ops go to
  *   the views bound to their thread with a per-thread `rev`; patches are
- *   coalesced per view and slice, each with the view's next `seq`.
+ *   coalesced per view and slice, each with the view's next `seq`. A
+ *   hidden view's patches wait until it is shown again: it then gets only
+ *   the latest value of each slice (the full thread list is otherwise
+ *   re-posted to every hidden chat on every send).
  * - Visibility is tracked per view, so "is this thread on screen" has one
  *   answer for any number of views.
  * - Every inbound message runs inside one error boundary: a failure is
@@ -123,6 +126,7 @@ export class ViewHub implements Disposable {
     const v = this.views.get(viewId);
     if (!v || v.visible === visible) return;
     v.visible = visible;
+    if (visible && v.patches.size) this.schedule();
     this.fireVisibility();
   }
 
@@ -161,6 +165,8 @@ export class ViewHub implements Disposable {
       return;
     }
     const state = this.source.state(threadId);
+    // A hidden view may still hold the old thread's slices; the new ones replace them.
+    for (const slice of THREAD_SLICES) v.patches.delete(slice);
     for (const slice of THREAD_SLICES) this.send(v, this.statePatch(v, slice, state[slice]));
     this.send(v, this.reset(threadId));
     this.source.joined?.(v.viewId, threadId);
@@ -221,7 +227,7 @@ export class ViewHub implements Disposable {
     this.send(v, msg);
   }
 
-  /** Deliver everything queued now. */
+  /** Deliver everything queued now; patches for hidden views keep waiting. */
   flush(): void {
     this.frame?.dispose();
     this.frame = undefined;
@@ -232,7 +238,7 @@ export class ViewHub implements Disposable {
     }
     this.pendingOps.clear();
     for (const v of this.views.values()) {
-      if (!v.patches.size) continue;
+      if (!v.patches.size || !v.visible) continue;
       const patches = [...v.patches];
       v.patches.clear();
       for (const [slice, value] of patches) this.send(v, this.statePatch(v, slice, value));

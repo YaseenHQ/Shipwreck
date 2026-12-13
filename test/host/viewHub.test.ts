@@ -201,6 +201,53 @@ describe("ViewHub", () => {
     expect(b.of("state.patch").map((m) => m.slice)).toEqual(["activity"]);
   });
 
+  it("holds slice patches for a hidden view and sends only the latest of each when it is shown", async () => {
+    const { hub, source, clock } = setup();
+    const shown = new View();
+    const hidden = new View();
+    const vs = hub.add(shown, { kind: "sidebar", threadId: "t1" });
+    const vh = hub.add(hidden, { kind: "panel", threadId: "t1" });
+    await hub.receive(vs, { type: "hello", protocol: 2, viewId: vs });
+    await hub.receive(vh, { type: "hello", protocol: 2, viewId: vh });
+    hub.setVisible(vh, false);
+    for (let i = 0; i < 3; i++) {
+      hub.patch("prefs", { values: { n: i }, showCost: false });
+      hub.patch("queue", [], "t1");
+      source.emit("t1", [{ op: "upsert", entry: message(`m${i}`, "") }]);
+      clock.advance(FRAME_MS);
+    }
+    expect(shown.of("state.patch")).toHaveLength(6);
+    // The transcript keeps flowing (its revs must not gap); the slices wait.
+    expect(hidden.of("tx.ops")).toHaveLength(3);
+    expect(hidden.of("state.patch")).toEqual([]);
+
+    hub.setVisible(vh, true);
+    clock.advance(FRAME_MS);
+    expect(hidden.of("state.patch").map((m) => [m.slice, m.value])).toEqual([
+      ["prefs", { values: { n: 2 }, showCost: false }],
+      ["queue", []],
+    ]);
+    const seqs = hidden.got.flatMap((m) => ("seq" in m ? [m.seq] : []));
+    expect(seqs).toEqual([1, 2, 3]);
+  });
+
+  it("a hidden view moved to another thread never gets the old thread's held slices", async () => {
+    const { hub, clock } = setup();
+    const v = new View();
+    const id = hub.add(v, { kind: "sidebar", threadId: "t1" });
+    await hub.receive(id, { type: "hello", protocol: 2, viewId: id });
+    hub.setVisible(id, false);
+    hub.patch("queue", [{ itemId: "old", text: "t1 item", attachments: [], createdAt: 0, state: "queued" }], "t1");
+    hub.patch("activity", []);
+    clock.advance(FRAME_MS);
+    hub.bind(id, "t2");
+    hub.setVisible(id, true);
+    clock.advance(FRAME_MS);
+    const queues = v.of("state.patch").filter((m) => m.slice === "queue");
+    expect(queues.map((m) => m.value)).toEqual([[]]);
+    expect(v.of("state.patch").map((m) => m.slice)).toContain("activity");
+  });
+
   it("tracks visibility per view", () => {
     const { hub } = setup();
     const changed = vi.fn();
