@@ -7,8 +7,10 @@ import type { AgentClient, Disposable } from "../protocol";
 import type { HostStateStore } from "./hostState";
 import type { ConnState } from "./workbenchDeps";
 
-export class Connections {
+export class Connections implements Disposable {
   private readonly conns = new Map<string, ConnState>();
+  /** Exit listeners of live clients; each leaves when its client exits, so restarts do not pile up. */
+  private readonly exits = new Map<AgentClient, Disposable>();
 
   constructor(
     private readonly state: HostStateStore,
@@ -44,8 +46,10 @@ export class Connections {
    * Follow `client` while it is the agent's current client: disconnected
    * once it exits; asking for sign-in when it reports being signed out
    * (`auth/status_update`), connected again when it reports being signed in.
+   * Each client is watched once, and its listeners go when it exits.
    */
-  watch(agentId: string, client: AgentClient): Disposable {
+  watch(agentId: string, client: AgentClient): void {
+    if (this.exits.has(client)) return;
     const current = () => this.conns.get(agentId)?.client === client;
     const auth = client.onAuthStatus((st) => {
       if (!current()) return;
@@ -54,17 +58,31 @@ export class Connections {
       else if (st.state === "authenticated" && status === "auth_required") this.set(agentId, { status: "connected", client });
     });
     const exit = client.onExit(() => {
-      exit.dispose();
-      auth.dispose();
+      this.unwatch(client);
       if (!current()) return;
       this.conns.set(agentId, { status: "disconnected" });
       if (agentId === this.active()) this.publish();
     });
-    return {
+    this.exits.set(client, {
       dispose: () => {
         exit.dispose();
         auth.dispose();
       },
-    };
+    });
+  }
+
+  private unwatch(client: AgentClient): void {
+    this.exits.get(client)?.dispose();
+    this.exits.delete(client);
+  }
+
+  /** Clients still watched. */
+  get watching(): number {
+    return this.exits.size;
+  }
+
+  dispose(): void {
+    for (const s of this.exits.values()) s.dispose();
+    this.exits.clear();
   }
 }

@@ -180,6 +180,18 @@ export class Workbench implements Disposable {
     });
   }
 
+  /** A view closed; `orphan`, the thread it showed if no view shows it now, goes with its session when it is a draft. */
+  viewClosed(viewId: string, orphan?: string): void {
+    this.directors.get(viewId)?.dispose();
+    this.directors.delete(viewId);
+    if (orphan && this.lib.drafts.has(orphan)) this.abandon(orphan);
+  }
+
+  /** Views with a director (leak tests). */
+  get directorCount(): number {
+    return this.directors.size;
+  }
+
   /* ================= sessions ================= */
 
   /**
@@ -212,7 +224,7 @@ export class Workbench implements Disposable {
       this.d.ui.toast("error", `Could not start agent: ${text}`);
       return false;
     }
-    if (this.conns.get(agentId).client !== client) this.subs.push(this.conns.watch(agentId, client));
+    if (this.conns.get(agentId).client !== client) this.conns.watch(agentId, client);
     if (this.superseded(signal, threadId)) return false;
     if (client.caps.authStatus && client.authStatus) {
       const st = await client.authStatus().catch(() => undefined);
@@ -482,7 +494,7 @@ export class Workbench implements Disposable {
     if (!this.attaching.has(threadId)) void this.d.registry.forget(threadId, { closeSession: true });
   }
 
-  /** Busy threads keep their agent alive; finished turns are flushed to disk. */
+  /** Busy threads keep their agent alive and their journal open; finished turns are flushed to disk. */
   private onActivity(list: readonly { threadId: string; agentId: string; state: string }[]): void {
     const busy = new Map<string, string>();
     for (const a of list) if (a.state === "running" || a.state === "needs_input") busy.set(a.threadId, a.agentId);
@@ -490,10 +502,13 @@ export class Workbench implements Disposable {
       if (busy.has(threadId)) continue;
       r.dispose();
       this.retains.delete(threadId);
+      this.d.store.unpin?.(threadId);
     }
     let finished = false;
     for (const [threadId, agentId] of busy) {
-      if (!this.retains.has(threadId)) this.retains.set(threadId, this.d.agents.retain(agentId, `turn:${threadId}`));
+      if (this.retains.has(threadId)) continue;
+      this.retains.set(threadId, this.d.agents.retain(agentId, `turn:${threadId}`));
+      this.d.store.pin?.(threadId);
     }
     for (const a of list) if (a.state === "done" || a.state === "failed") finished = true;
     if (finished) void this.d.store.flush().catch(() => undefined);
@@ -505,6 +520,7 @@ export class Workbench implements Disposable {
     for (const d of this.directors.values()) d.dispose();
     for (const r of this.retains.values()) r.dispose();
     for (const s of this.subs.splice(0)) s.dispose();
+    this.conns.dispose();
   }
 }
 

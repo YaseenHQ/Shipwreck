@@ -20,6 +20,17 @@ export interface PanelDeps {
   visibilityChanged(): void;
   /** A webview was created; its `asWebviewUri` serves files to every view. */
   webviewCreated(webview: vscode.Webview): void;
+  /** A view closed; `threadId` is the thread it showed. Called after the hub dropped the view. */
+  viewClosed?(viewId: string, threadId: string | undefined): void;
+}
+
+/** Drop a closed view from the hub, then tell the host which thread it showed. */
+function close(d: PanelDeps, viewId: string, subs: vscode.Disposable[]): void {
+  for (const s of subs.splice(0)) s.dispose();
+  const threadId = d.controller.hub.list().find((v) => v.viewId === viewId)?.threadId;
+  d.controller.detach(viewId);
+  d.viewClosed?.(viewId, threadId);
+  d.visibilityChanged();
 }
 
 function options(d: PanelDeps): vscode.WebviewOptions {
@@ -89,9 +100,7 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
       }),
       view.onDidDispose(() => {
         this.views.delete(view);
-        for (const s of subs) s.dispose();
-        this.d.controller.detach(viewId);
-        this.d.visibilityChanged();
+        close(this.d, viewId, subs);
       }),
     );
     this.d.visibilityChanged();
@@ -109,13 +118,11 @@ export function openChatPanel(d: PanelDeps, threadId: string | undefined, title:
       d.visibilityChanged();
     }),
     panel.onDidDispose(() => {
-      for (const s of subs) s.dispose();
-      d.controller.detach(viewId);
-      d.visibilityChanged();
+      panels.delete(viewId);
+      close(d, viewId, subs);
     }),
   );
   panels.set(viewId, panel);
-  panel.onDidDispose(() => panels.delete(viewId));
   d.visibilityChanged();
   return viewId;
 }
