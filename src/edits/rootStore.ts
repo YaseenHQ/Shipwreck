@@ -14,7 +14,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as fsp from "fs/promises";
 import * as path from "path";
-import { isInside, pathKey } from "./attribution";
+import { isInside, joinedKey, pathKey } from "./attribution";
 import { blobId, CatFile, CheckIgnore, cleanGitEnv, GitRunner, LooseObjects } from "./gitHelpers";
 import { DIRTY_LIMIT, DirtySet } from "./watcher";
 
@@ -23,6 +23,8 @@ export const MAX_STORED_BYTES = 8 * 1024 * 1024;
 const SCAN_CONCURRENCY = 32;
 const STAT_BATCH = 250;
 const STAT_CACHE_VERSION = 2;
+/** A file modified this close to a check may have changed again within the same mtime tick. */
+const RACY_MS = 2000;
 
 /** Never worth tracking in a folder that is not a Git repository. */
 const SHADOW_EXCLUDES = [
@@ -178,6 +180,7 @@ export class RootStore {
     const blobSizes = await this.blobSizes(new Set(clean.values()));
     const next = new Map<string, FileState>();
     const toHash: [string, fs.Stats][] = [];
+    let fromCache = 0;
     // Stats run in small synchronous batches: per-call async overhead made this
     // phase about 20 times slower, and a batch blocks for around a millisecond.
     const list = [...rels];
@@ -194,13 +197,16 @@ export class RootStore {
         if (!st?.isFile()) continue;
         const c = cache.get(rel);
         if (c && c.size === st.size && c.mtimeMs === st.mtimeMs) {
-          next.set(pathKey(abs), { abs, id: c.id, size: st.size, mtimeMs: st.mtimeMs });
+          next.set(joinedKey(abs), { abs, id: c.id, size: st.size, mtimeMs: st.mtimeMs });
+          fromCache++;
           continue;
         }
         // Git says the file matches its index entry; the size check rules out line-ending and filter conversions.
+        // The verdict is from before `ls-files` ran: a file modified since (an agent writing while
+        // a rescan runs) may have changed after git looked, so it is read instead.
         const id = clean.get(rel);
-        if (id !== undefined && blobSizes.get(id) === st.size) {
-          next.set(pathKey(abs), { abs, id, size: st.size, mtimeMs: st.mtimeMs });
+        if (id !== undefined && blobSizes.get(id) === st.size && st.mtimeMs < started - RACY_MS) {
+          next.set(joinedKey(abs), { abs, id, size: st.size, mtimeMs: st.mtimeMs });
           continue;
         }
         toHash.push([abs, st]);
@@ -212,7 +218,7 @@ export class RootStore {
       while (i < toHash.length) {
         const [abs, st] = toHash[i++];
         const s = await this.hashFile(abs, st);
-        if (s) next.set(pathKey(abs), s);
+        if (s) next.set(joinedKey(abs), s);
       }
     };
     await Promise.all(Array.from({ length: SCAN_CONCURRENCY }, worker));
@@ -227,7 +233,8 @@ export class RootStore {
     for (const [k, v] of next) this.put(k, v);
     this.lastScanMs = Date.now() - started;
     this.lastScanHashed = hashed;
-    await this.saveStatCache(started).catch(() => undefined);
+    // Every file matched the cache and none went away: the cache on disk is still exact.
+    if (fromCache !== next.size || cache.size !== next.size) await this.saveStatCache(started).catch(() => undefined);
   }
 
   /**
@@ -475,10 +482,13 @@ export class RootStore {
   /** Files modified within two seconds of the scan are left out: their mtime cannot prove them unchanged. */
   private async saveStatCache(scanStarted: number): Promise<void> {
     const files: [string, number, number, string][] = [];
+    const prefix = this.root.endsWith(path.sep) ? this.root.length : this.root.length + 1;
     for (const s of this.baseline.values()) {
-      if (s.mtimeMs >= scanStarted - 2000) continue;
-      // Keyed like `git ls-files` prints paths, which the scan looks them up by.
-      files.push([path.relative(this.root, s.abs).split(path.sep).join("/"), s.size, s.mtimeMs, s.id]);
+      if (s.mtimeMs >= scanStarted - RACY_MS) continue;
+      // Keyed like `git ls-files` prints paths, which the scan looks them up by. Baseline paths are
+      // `path.join(root, rel)`, so the relative path is a slice (path.relative cost a third of the save).
+      const rel = s.abs.startsWith(this.root) ? s.abs.slice(prefix) : path.relative(this.root, s.abs);
+      files.push([path.sep === "/" ? rel : rel.split(path.sep).join("/"), s.size, s.mtimeMs, s.id]);
     }
     const tmp = `${this.statCacheFile()}.tmp-${process.pid}`;
     await fsp.writeFile(tmp, JSON.stringify({ v: STAT_CACHE_VERSION, root: this.key, files }));

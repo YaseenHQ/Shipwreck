@@ -40,6 +40,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 - `shipwreck.permissions.allowedCommands` lets agents run commands you trust, such as `npm test`, without asking.
 - The `vscode` MCP server reaches agents over HTTP or stdio (`shipwreck.ide.mcpTransport`).
 - Tracking file changes in a big folder starts much faster: Shipwreck asks Git which files are unchanged instead of reading every file. On a 50,000-file repository the first start went from 5.5 seconds to 0.5 seconds.
+- When two chats edit the same file in overlapping turns, Undo leaves that file alone and says so, instead of undoing the other chat's edits too. After a branch switch or an install, the rescan now runs in the background once the burst of file events stops, not on your next send.
 
 **Troubleshooting**
 

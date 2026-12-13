@@ -62,6 +62,8 @@ export interface EditTrackerOptions {
   review?: ReviewOpener;
   /** Idle maintenance delay after the last turn; 0 disables it. */
   maintenanceDelayMs?: number;
+  /** Quiet time after lost events before the background rescan; defaults to {@link OVERFLOW_SETTLE_MS}. */
+  overflowSettleMs?: number;
 }
 
 interface Captured {
@@ -78,6 +80,12 @@ interface Turn {
   touched: TouchedSet;
   /** Files named by touch/beforeWrite, checked at the end even when no watcher saw them. */
   named: Map<string, string>;
+  /**
+   * Files another session's running turn named while this turn ran (or had
+   * named before it began). Their before and after may hold that session's
+   * edits too, so Undo cannot tell the two apart.
+   */
+  othersNamed: Set<string>;
   structured: Map<string, { operation: ChangedFile["operation"]; oldPath?: string; binary?: boolean }>;
   editorEdited: Set<string>;
 }
@@ -140,15 +148,28 @@ export class EditTracker implements ChangeTrackerPort {
     }
   }
 
-  /** Moves an open store's baseline past pending changes off the send path; copy on write keeps running turns right. */
-  private refreshSoon(s: RootStore, delayMs: number): void {
+  /**
+   * Moves an open store's baseline past pending changes off the send path;
+   * copy on write keeps running turns right. It waits until no event came for
+   * `settleMs`, so a branch switch or an install is rescanned once, after it.
+   */
+  private refreshSoon(s: RootStore, settleMs: number): void {
     if (!s.isOpen || this.refreshTimers.has(s)) return;
-    const timer = setTimeout(() => {
-      this.refreshTimers.delete(s);
-      if (this.stores.includes(s)) void s.refresh(this.cow(s)).catch(() => undefined);
-    }, delayMs);
-    timer.unref?.();
-    this.refreshTimers.set(s, timer);
+    const arm = (delayMs: number) => {
+      const timer = setTimeout(() => {
+        const wait = s.dirty.lastChangeAt + settleMs - Date.now();
+        if (wait > 0 && s.dirty.needsRescan) return arm(wait);
+        this.refreshTimers.delete(s);
+        if (this.stores.includes(s)) void s.refresh(this.cow(s)).catch(() => undefined);
+      }, delayMs);
+      timer.unref?.();
+      this.refreshTimers.set(s, timer);
+    };
+    arm(settleMs);
+  }
+
+  private get settleMs(): number {
+    return this.o.overflowSettleMs ?? OVERFLOW_SETTLE_MS;
   }
 
   private async storesFor(roots: string[]): Promise<RootStore[]> {
@@ -184,10 +205,14 @@ export class EditTracker implements ChangeTrackerPort {
         s,
         (this.o.watch ?? noWatch).watch(
           s.root,
-          (p) => s.dirty.add(p),
+          (p) => {
+            s.dirty.add(p);
+            // Too many events to hash one by one (a branch switch, an install): rescan once they stop.
+            if (s.dirty.needsRescan) this.refreshSoon(s, this.settleMs);
+          },
           () => {
             s.dirty.overflow();
-            this.refreshSoon(s, OVERFLOW_SETTLE_MS);
+            this.refreshSoon(s, this.settleMs);
           },
         ),
       );
@@ -230,6 +255,9 @@ export class EditTracker implements ChangeTrackerPort {
     // Changes made between turns belong to no turn: move the baseline past them first.
     await Promise.all(stores.map((s) => s.refresh(this.cow(s))));
     const turnId = `turn-${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
+    // A running turn of another session may still write the files it named before this one began.
+    const othersNamed = new Set<string>();
+    for (const o of this.turns.values()) if (o.sessionId !== sessionId) for (const k of o.named.keys()) othersNamed.add(k);
     this.turns.set(sessionId, {
       turnId,
       sessionId,
@@ -237,6 +265,7 @@ export class EditTracker implements ChangeTrackerPort {
       before: new Map(),
       touched: new TouchedSet(),
       named: new Map(),
+      othersNamed,
       structured: new Map(),
       editorEdited: new Set(),
     });
@@ -248,7 +277,13 @@ export class EditTracker implements ChangeTrackerPort {
     if (!t) return;
     const abs = paths.filter((p) => p && path.isAbsolute(p));
     t.touched.add(abs);
-    for (const p of abs) t.named.set(pathKey(p), p);
+    for (const p of abs) this.name(t, pathKey(p), p);
+  }
+
+  /** Notes that `t`'s session named a file, and tells the other running turns. */
+  private name(t: Turn, key: string, abs: string): void {
+    t.named.set(key, abs);
+    for (const o of this.turns.values()) if (o !== t) o.othersNamed.add(key);
   }
 
   async beforeWrite(sessionId: string, filePath: string): Promise<void> {
@@ -257,7 +292,7 @@ export class EditTracker implements ChangeTrackerPort {
     const key = pathKey(filePath);
     this.agentWrites.set(key, Date.now());
     t.touched.add([filePath]);
-    t.named.set(key, filePath);
+    this.name(t, key, filePath);
     if (t.before.has(key)) return;
     const store = this.storeFor(filePath, t.stores);
     if (store) {
@@ -361,6 +396,7 @@ export class EditTracker implements ChangeTrackerPort {
           attribution: t.touched.has(cap.abs) ? "session" : "other",
           state: "pending",
           ...(t.editorEdited.has(key) ? { editorEdited: true } : {}),
+          ...(t.touched.has(cap.abs) && t.othersNamed.has(key) ? { concurrent: true } : {}),
         });
       }),
     );
@@ -479,6 +515,8 @@ export class EditTracker implements ChangeTrackerPort {
     const unsaved = await this.io.unsaved?.(f.path);
     const current = unsaved ? blobId(unsaved) : await this.currentId(f.path, store);
     if (current === target) return;
+    // The recorded change may hold another chat's edits too: restoring it, even by a merge, would undo theirs.
+    if (f.concurrent && to === "before") throw new Error("another chat edited this file during the same turn; undo it by hand");
     let bytes: Uint8Array | null;
     if (current === from) {
       bytes = target === null ? null : await this.mustRead(store, target);
@@ -702,6 +740,7 @@ function combine(recs: TurnRecord[]): FileRecord[] {
       first.del += f.del;
       if (f.attribution === "session") first.attribution = "session";
       if (f.editorEdited) first.editorEdited = true;
+      if (f.concurrent) first.concurrent = true;
       // Pending wins over kept, kept over reverted: a file is reverted only when every turn's change is.
       const rank = { pending: 2, kept: 1, reverted: 0 } as const;
       if (rank[f.state] > rank[first.state]) first.state = f.state;
