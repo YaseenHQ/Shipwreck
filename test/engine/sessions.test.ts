@@ -154,6 +154,18 @@ describe("session registry", () => {
     expect(changes.touched).toEqual([`${s}: /w/a`, `${s}: /w/b`, `${s}: /w/c, /w/old`, `${s}: /w/sub`]);
   });
 
+  it("marks paths named by read and search tools as reads, and a later edit by the same call as a write", async () => {
+    const changes = new FakeChanges();
+    const t = await harness({ changes });
+    const s = t.sessionId;
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "r", patch: { kind: "read", locations: [{ path: "/w/a" }] } });
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "g", patch: { kind: "search" } });
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "g", patch: { locations: [{ path: "/w/b" }] } });
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "g", patch: { kind: "edit", locations: [{ path: "/w/b" }] } });
+    t.client.emit({ t: "tool.upsert", sessionId: s, toolCallId: "u", patch: { locations: [{ path: "/w/c" }] } });
+    expect(changes.touched).toEqual([`${s}: /w/a (read)`, `${s}: /w/b (read)`, `${s}: /w/b`, `${s}: /w/c`]);
+  });
+
   it("cancels a tool only while it advertises cancel", async () => {
     const t = await harness();
     t.client.emit({ t: "tool.upsert", sessionId: t.sessionId, toolCallId: "t", patch: { canCancel: false } });

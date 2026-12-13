@@ -23,4 +23,12 @@ describe("date formatting", () => {
     expect(relTime(old)).toBe(new Date(old).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
     expect(relTime(Date.now() - 5 * 60_000)).toBe("5m");
   });
+
+  it("shows nothing for a timestamp that is not a date instead of breaking the list", async () => {
+    const { relTime } = await import("../../webview/components/ThreadRow.js");
+    expect(relTime("not a date" as unknown as number)).toBe("");
+    expect(shortDate("garbage")).toBe("");
+    expect(shortTime(NaN)).toBe("");
+    expect(fullDateTime(new Date("x"))).toBe("");
+  });
 });

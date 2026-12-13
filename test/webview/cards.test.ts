@@ -182,6 +182,33 @@ describe("elicitation form", () => {
     ]);
     expect(host.querySelector("input[placeholder='comma separated']")).toBeNull();
   });
+
+  it("sends number choices back as numbers, and finds choices behind an empty enum", async () => {
+    const numbers: Entry = {
+      ...form,
+      schema: {
+        type: "object",
+        properties: {
+          size: { type: "integer", enum: [1, 2, 3], title: "Size" },
+          ports: { type: "array", items: { enum: [], anyOf: [{ const: 80, title: "HTTP" }, { const: 443, title: "HTTPS" }] }, title: "Ports" },
+        },
+      },
+    };
+    const { host, posted } = await render([numbers]);
+    const [single, multi] = [...host.querySelectorAll<HTMLSelectElement>("select")];
+    React.act(() => {
+      single.value = "2";
+      single.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect([...multi.options].map((o) => o.textContent)).toEqual(["HTTP", "HTTPS"]);
+    React.act(() => {
+      multi.options[1].selected = true;
+      multi.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    const submit = [...host.querySelectorAll<HTMLButtonElement>(".panel-actions button")].find((b) => b.textContent === "Submit")!;
+    React.act(() => submit.click());
+    expect(posted.find((m) => m.type === "elicitationResponse")).toMatchObject({ content: { size: 2, ports: [443] } });
+  });
 });
 
 describe("tool call", () => {

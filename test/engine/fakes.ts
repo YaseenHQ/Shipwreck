@@ -204,8 +204,8 @@ export class FakeChanges implements ChangeTrackerPort {
   }
   /** Each touch call as `sessionId: path, path`. */
   readonly touched: string[] = [];
-  touch(sessionId: string, paths: string[]): void {
-    this.touched.push(`${sessionId}: ${paths.join(", ")}`);
+  touch(sessionId: string, paths: string[], readOnly?: boolean): void {
+    this.touched.push(`${sessionId}: ${paths.join(", ")}${readOnly ? " (read)" : ""}`);
   }
   beforeWrite(): Promise<void> {
     return Promise.resolve();

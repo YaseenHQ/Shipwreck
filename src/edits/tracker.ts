@@ -86,6 +86,8 @@ interface Turn {
    * edits too, so Undo cannot tell the two apart.
    */
   othersNamed: Set<string>;
+  /** Keys this turn named other than by reading them: what other chats must treat as possibly written. */
+  mayWrite: Set<string>;
   structured: Map<string, { operation: ChangedFile["operation"]; oldPath?: string; binary?: boolean }>;
   editorEdited: Set<string>;
 }
@@ -257,7 +259,7 @@ export class EditTracker implements ChangeTrackerPort {
     const turnId = `turn-${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
     // A running turn of another session may still write the files it named before this one began.
     const othersNamed = new Set<string>();
-    for (const o of this.turns.values()) if (o.sessionId !== sessionId) for (const k of o.named.keys()) othersNamed.add(k);
+    for (const o of this.turns.values()) if (o.sessionId !== sessionId) for (const k of o.mayWrite) othersNamed.add(k);
     this.turns.set(sessionId, {
       turnId,
       sessionId,
@@ -265,6 +267,7 @@ export class EditTracker implements ChangeTrackerPort {
       before: new Map(),
       touched: new TouchedSet(),
       named: new Map(),
+      mayWrite: new Set(),
       othersNamed,
       structured: new Map(),
       editorEdited: new Set(),
@@ -272,17 +275,19 @@ export class EditTracker implements ChangeTrackerPort {
     return { turnId };
   }
 
-  touch(sessionId: string, paths: string[]): void {
+  touch(sessionId: string, paths: string[], readOnly = false): void {
     const t = this.turns.get(sessionId);
     if (!t) return;
     const abs = paths.filter((p) => p && path.isAbsolute(p));
     t.touched.add(abs);
-    for (const p of abs) this.name(t, pathKey(p), p);
+    for (const p of abs) this.name(t, pathKey(p), p, readOnly);
   }
 
-  /** Notes that `t`'s session named a file, and tells the other running turns. */
-  private name(t: Turn, key: string, abs: string): void {
+  /** Notes that `t`'s session named a file, and tells the other running turns unless it only read it. */
+  private name(t: Turn, key: string, abs: string, readOnly = false): void {
     t.named.set(key, abs);
+    if (readOnly) return;
+    t.mayWrite.add(key);
     for (const o of this.turns.values()) if (o !== t) o.othersNamed.add(key);
   }
 

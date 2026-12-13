@@ -136,6 +136,8 @@ export class ThreadSession {
   stateSeen = false;
   /** Paths already reported to ChangeTrackerPort.touch, per tool entry or terminal. */
   private readonly touched = new Map<string, Set<string>>();
+  /** Last reported kind of each tool call, so a later patch with only locations knows whether it reads. */
+  private readonly toolKinds = new Map<string, string>();
 
   constructor(
     readonly threadId: string,
@@ -203,8 +205,11 @@ export class ThreadSession {
 
   apply(e: DomainEvent, child?: string): void {
     this.publish(this.transcript.apply(e, child));
+    if (e.t === "tool.upsert" && e.patch.kind) this.toolKinds.set(entryKey("tool_call", e.toolCallId, child), e.patch.kind);
     if (e.t === "tool.upsert" && e.patch.locations) {
-      this.touch(entryKey("tool_call", e.toolCallId, child), e.sessionId, e.patch.locations.map((l) => l.path));
+      const key = entryKey("tool_call", e.toolCallId, child);
+      const kind = this.toolKinds.get(key);
+      this.touch(key, e.sessionId, e.patch.locations.map((l) => l.path), kind === "read" || kind === "search");
     } else if (e.t === "terminal.update" && e.patch.cwd) {
       this.touch(`terminal\n${e.terminalId}`, e.sessionId, [e.patch.cwd]);
     }
@@ -301,6 +306,7 @@ export class ThreadSession {
     this.binding = undefined;
     this.children.clear();
     this.touched.clear();
+    this.toolKinds.clear();
     this.stateSeen = false;
     this.turns.reset("idle");
     this.emitSession();
@@ -361,18 +367,20 @@ export class ThreadSession {
    * Reports paths a session touched, for change attribution. A subagent's
    * paths count for the bound session, whose turn fence covers its work.
    */
-  private touch(source: string, sessionId: string, paths: readonly string[]): void {
+  private touch(source: string, sessionId: string, paths: readonly string[], readOnly = false): void {
     const changes = this.d.changes;
     if (!changes) return;
-    let seen = this.touched.get(source);
-    if (!seen) this.touched.set(source, (seen = new Set()));
+    // A read noted first must not hide a later edit of the same path by the same tool call.
+    const seenKey = readOnly ? `${source}\nread` : source;
+    let seen = this.touched.get(seenKey);
+    if (!seen) this.touched.set(seenKey, (seen = new Set()));
     const fresh: string[] = [];
     for (const p of paths) {
       if (!p || seen.has(p)) continue;
       seen.add(p);
       fresh.push(p);
     }
-    if (fresh.length) changes.touch(this.binding?.sessionId ?? sessionId, fresh);
+    if (fresh.length) changes.touch(this.binding?.sessionId ?? sessionId, fresh, readOnly);
   }
 }
 

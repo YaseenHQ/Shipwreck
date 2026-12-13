@@ -171,7 +171,7 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
     extensionPath: context.extensionPath,
     version,
     changes: tracker && {
-      touch: (key, paths) => tracker.touch(wb.sessionOf(key) ?? key, paths),
+      touch: (key, paths, readOnly) => tracker.touch(wb.sessionOf(key) ?? key, paths, readOnly),
       beforeWrite: (key, p) => tracker.beforeWrite(wb.sessionOf(key) ?? key, p),
     },
     agentName: () => (wb?.agentId ? agentName(wb.agentId) : "Agent"),

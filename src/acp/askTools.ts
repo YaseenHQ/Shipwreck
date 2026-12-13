@@ -7,12 +7,18 @@
  * `session/update`. A tool card made from such a subject would duplicate the
  * permission card and spin forever, since no update ever finishes it.
  *
- * So a subject patches a tool call only when the agent reported that call.
- * An unreported one becomes a card only when it names files (edit tracking
- * must see them before they change); if the request is then refused and the
- * agent still has not reported the call, the card is closed as cancelled.
+ * So an unreported subject of those asking kinds (`switch_mode`, `think`)
+ * makes no card unless it names files (edit tracking must see them before
+ * they change). Any other subject is a real tool call that some agents only
+ * report after approval, so it still gets its card; if the request is
+ * refused and the agent never reported the call, the card is closed as
+ * cancelled. (A `fetch` URL request only comes from agents that lack URL
+ * elicitation, which Shipwreck offers, and a real fetch tool needs its card.)
  */
 import type { DomainEvent, Patch, PermissionAnswer, PermissionOption, ToolCallFields } from "../protocol";
+
+/** Tool kinds agents use to ask the user something rather than to run a tool. */
+const ASKING = new Set(["switch_mode", "think"]);
 
 /** Tool call ids each session's agent reported through `session/update`. */
 export class ReportedTools {
@@ -46,7 +52,7 @@ export function subjectTool(
   patch: Patch<ToolCallFields>,
 ): { open?: DomainEvent; close(answer: PermissionAnswer, options: readonly PermissionOption[]): DomainEvent | undefined } {
   const known = reported.has(sessionId, toolCallId);
-  if (!known && !patch.locations?.length) return { close: () => undefined };
+  if (!known && ASKING.has(patch.kind ?? "") && !patch.locations?.length) return { close: () => undefined };
   return {
     open: { t: "tool.upsert", sessionId, toolCallId, patch },
     close: (answer, options) => {

@@ -45,8 +45,12 @@ export type RevertResult =
 export interface ChangeTrackerPort {
   /** Start of a turn over `roots` (cwd plus additional directories). Resolves within 50 ms. */
   begin(sessionId: string, roots: string[]): Promise<Fence>;
-  /** Paths this session touched (tool locations, diff paths, its terminals' cwd). */
-  touch(sessionId: string, paths: string[]): void;
+  /**
+   * Paths this session touched (tool locations, diff paths, its terminals' cwd).
+   * `readOnly` (a read or search tool) does not count as a possible write for
+   * the concurrent-edit check of other chats.
+   */
+  touch(sessionId: string, paths: string[], readOnly?: boolean): void;
   /** v1 `fs/write_text_file` is about to write `path`; record its before-image. */
   beforeWrite(sessionId: string, path: string): Promise<void>;
   /**

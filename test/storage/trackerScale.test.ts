@@ -164,6 +164,23 @@ describe("two chats editing one file", () => {
     expect(read(repo, "own.txt")).toBe("o1\n");
   });
 
+  it("lets a chat undo its edit of a file another chat only read", async () => {
+    const repo = makeRepo({ "shared.txt": body({}) });
+    const { t, watch } = tracker();
+    const shared = path.join(repo, "shared.txt");
+    const f2 = await t.begin("s2", [repo]);
+    t.touch("s2", [shared], true); // chat two's read tool names the file before chat one's turn begins
+    const f1 = await t.begin("s1", [repo]);
+    t.touch("s2", [shared], true); // and reads it again while chat one edits it
+    await t.beforeWrite("s1", shared);
+    write(repo, "shared.txt", body({ 3: "line 3 by chat one" }));
+    watch.fire(shared);
+    await t.finish("s1", f1.turnId);
+    await t.finish("s2", f2.turnId);
+    expect(await t.revert("s1", [f1.turnId])).toMatchObject({ status: "done", reverted: [shared], failed: [] });
+    expect(read(repo, "shared.txt")).toBe(body({}));
+  });
+
   it("treats a file another running chat named before the turn began as shared", async () => {
     const repo = makeRepo({ "shared.txt": body({}) });
     const { t, watch } = tracker();
