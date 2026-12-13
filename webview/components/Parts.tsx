@@ -50,9 +50,10 @@ function OpenFence({ lang, code }: { lang: string; code: string }): React.JSX.El
   );
 }
 
-function Block({ block }: { block: MdBlock }): React.JSX.Element {
+/* Finished blocks keep their identity, so a chunk renders only the block that changed. */
+const Block = memo(function Block({ block }: { block: MdBlock }): React.JSX.Element {
   return block.open ? <OpenFence lang={block.open.lang} code={block.open.code} /> : <HtmlBlock html={block.html} />;
-}
+});
 
 /* Blocks in groups: a chunk re-renders the last group, not one element per
    block of a long message. Finished blocks keep their identity between renders. */

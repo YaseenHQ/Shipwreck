@@ -34,6 +34,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 **Chat and edits**
 
 - Long replies stream without lag: the chat draws only the messages near the screen, and code highlighting runs in small slices between frames.
+- A streaming reply redraws only the message it grows, with one update per frame instead of about three, and the threads list opens faster with many chats.
 - The model picker, diffs, and heavier cards load the first time you use them, so the chat opens faster.
 - Changes tracking covers edits made through the editor, the agent, and terminal commands. Undo works per file or per turn, and Redo puts back what Undo restored.
 - When an agent stops unexpectedly, the notice in the chat has a **Restart** button that starts it again and picks up the same session.

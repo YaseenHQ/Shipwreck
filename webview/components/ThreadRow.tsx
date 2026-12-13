@@ -4,6 +4,7 @@ import type { AgentDescriptor, ThreadMeta } from "../../src/types";
 import { AgentLogo } from "./AgentLogo";
 import { ActivityBadge, type ActivityState } from "./Activity";
 import { IconArchive, IconEdit, IconOpenTab, IconPin, IconTrash } from "../icons";
+import { shortDate } from "../format";
 
 export function relTime(ts: string | number): string {
   const diff = Date.now() - new Date(ts).getTime();
@@ -14,7 +15,7 @@ export function relTime(ts: string | number): string {
   if (hrs < 24) return `${hrs}h`;
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days}d`;
-  return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return shortDate(ts);
 }
 
 export function folderName(p?: string): string {
