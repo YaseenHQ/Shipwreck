@@ -128,6 +128,60 @@ describe("permission card", () => {
     key(card, "Enter");
     expect(posted.filter((m) => m.type === "permissionResponse")).toEqual([]);
   });
+
+  it("shows the plan of a v1 plan approval, which has no description and carries the plan as tool input", async () => {
+    // ACP v1 request_permission: toolCall { kind: "switch_mode", rawInput: { plan } } and no description field.
+    const v1Plan: Entry = {
+      ...plan,
+      key: "p4",
+      description: undefined,
+      subject: { type: "tool_call", toolCallId: "plan-2", patch: { kind: "switch_mode", status: "pending", rawInput: { plan: "1. Add **greet()**" } } },
+    };
+    const { host } = await render([v1Plan]);
+    expect(host.querySelector(".perm-plan strong")?.textContent).toBe("greet()");
+  });
+});
+
+describe("elicitation form", () => {
+  // The requestedSchema an agent such as Echadron builds from an MCP server's fields.
+  const form: Entry = {
+    key: "e1",
+    ts: 1,
+    kind: "elicitation",
+    requestId: "el1",
+    mode: "form",
+    message: "deploy: Where to?",
+    schema: {
+      type: "object",
+      properties: {
+        region: { type: "string", oneOf: [{ const: "eu", title: "Europe" }, { const: "us", title: "America" }], title: "Region", default: "eu" },
+        tags: { type: "array", items: { anyOf: [{ const: "web", title: "Web tier" }, { const: "db", title: "Database" }] }, title: "Tags", default: ["web"] },
+        replicas: { type: "integer", minimum: 1, title: "Replicas", default: 2 },
+        dryRun: { type: "boolean", title: "Dry run", default: true },
+        note: { type: "string", title: "Note" },
+      },
+      required: ["region", "tags"],
+    },
+  };
+
+  it("submits the defaults it shows for fields left alone", async () => {
+    const { host, posted } = await render([form]);
+    const submit = [...host.querySelectorAll<HTMLButtonElement>(".panel-actions button")].find((b) => b.textContent === "Submit")!;
+    React.act(() => submit.click());
+    expect(posted.filter((m) => m.type === "elicitationResponse")).toEqual([
+      { type: "elicitationResponse", entryId: "e1", action: "accept", content: { region: "eu", tags: ["web"], replicas: 2, dryRun: true } },
+    ]);
+  });
+
+  it("offers a titled multi-select's choices instead of a free-text list", async () => {
+    const { host } = await render([form]);
+    const multi = host.querySelector<HTMLSelectElement>("select[multiple]")!;
+    expect([...multi.options].map((o) => [o.value, o.textContent, o.selected])).toEqual([
+      ["web", "Web tier", true],
+      ["db", "Database", false],
+    ]);
+    expect(host.querySelector("input[placeholder='comma separated']")).toBeNull();
+  });
 });
 
 describe("tool call", () => {

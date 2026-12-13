@@ -19,6 +19,7 @@ import type {
   ContentBlock,
   ElicitationAsk,
   McpServerSpec,
+  PermissionAnswer,
   PermissionAsk,
   SessionSetup,
   SessionSummary,
@@ -34,6 +35,7 @@ import {
   permissionOptionsIn,
   SESSION_NOT_FOUND,
 } from "../convert";
+import { ReportedTools, subjectTool } from "../askTools";
 import { ClientTerminals } from "../terminals/clientTerminals";
 import { toolPatchIn } from "../v2/events";
 import { V1_MODE_CONFIG_ID, V1Upgrader } from "./upgrade";
@@ -87,6 +89,7 @@ export class V1Client extends BaseClient implements AgentClient {
 
   private conn!: acp.ClientConnection;
   private readonly upgrader = new V1Upgrader();
+  private readonly reported = new ReportedTools();
   private readonly prefix = `v1c${++clients}-`;
   private asks = 0;
   private hasResume = false;
@@ -194,7 +197,10 @@ export class V1Client extends BaseClient implements AgentClient {
       .onRequest(acp.methods.client.session.requestPermission, (ctx) => this.onPermission(ctx.params, ctx.signal))
       .onRequest(acp.methods.client.elicitation.create, (ctx) => this.onElicitation(ctx.params, ctx.signal))
       .onNotification(acp.methods.client.session.update, (ctx) => {
-        for (const e of this.upgrader.map(ctx.params.sessionId, ctx.params.update)) this.emit(e);
+        for (const e of this.upgrader.map(ctx.params.sessionId, ctx.params.update)) {
+          this.reported.note(e);
+          this.emit(e);
+        }
       })
       .onNotification(acp.methods.client.elicitation.complete, (ctx) =>
         this.emit({ t: "elicitation.complete", elicitationId: String((ctx.params as Obj).elicitationId ?? "") }),
@@ -256,26 +262,35 @@ export class V1Client extends BaseClient implements AgentClient {
   private async onPermission(p: acp.RequestPermissionRequest, wire: AbortSignal): Promise<acp.RequestPermissionResponse> {
     const cancelled: acp.RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
     const { signal, done } = this.askSignal(p.sessionId, wire);
+    let close: ((answer: PermissionAnswer) => void) | undefined;
     try {
-      const tool = p.toolCall as unknown as Obj;
-      const toolCallId = String(tool.toolCallId ?? "");
-      const patch = toolPatchIn(tool);
+      const raw = p.toolCall as unknown as Obj;
+      const toolCallId = String(raw.toolCallId ?? "");
+      const patch = toolPatchIn(raw);
       // v1 carries the prompt copy in the tool call's title; it must not rename the tool.
       const title = typeof patch.title === "string" && patch.title ? patch.title : "Allow this action?";
       delete patch.title;
-      this.emit({ t: "tool.upsert", sessionId: p.sessionId, toolCallId, patch });
+      const options = permissionOptionsIn(p.options);
+      const tool = subjectTool(this.reported, p.sessionId, toolCallId, patch);
+      if (tool.open) this.emit(tool.open);
+      close = (answer) => {
+        const e = tool.close(answer, options);
+        if (e) this.emit(e);
+      };
       const ask: PermissionAsk = {
         sessionId: p.sessionId,
         requestId: `${this.prefix}perm-${++this.asks}`,
         title,
         description: null,
-        options: permissionOptionsIn(p.options),
+        options,
         subject: { type: "tool_call", toolCallId, patch },
       };
       const answer = await this.h.requestPermission(ask, signal);
-      if (signal.aborted || answer.outcome !== "selected") return cancelled;
-      return { outcome: { outcome: "selected", optionId: answer.optionId } };
+      const sent: PermissionAnswer = signal.aborted || answer.outcome !== "selected" ? { outcome: "cancelled" } : answer;
+      close(sent);
+      return sent.outcome === "selected" ? { outcome: { outcome: "selected", optionId: sent.optionId } } : cancelled;
     } catch {
+      close?.({ outcome: "cancelled" });
       return cancelled;
     } finally {
       done();
@@ -391,6 +406,7 @@ export class V1Client extends BaseClient implements AgentClient {
   private async forget(sessionId: string): Promise<void> {
     this.abortAsks(sessionId);
     this.upgrader.forget(sessionId);
+    this.reported.forget(sessionId);
     this.cwds.delete(sessionId);
     await this.terminals?.killSession(sessionId);
   }

@@ -456,7 +456,8 @@ export interface ElicitationPropertySchema {
   maximum?: number;
   minLength?: number;
   maxLength?: number;
-  items?: { type?: string; enum?: unknown[] };
+  /** Multi-select choices: plain `enum`, or titled `anyOf` / `oneOf` of `{ const, title }`. */
+  items?: { type?: string; enum?: unknown[]; anyOf?: { const: unknown; title?: string }[]; oneOf?: { const: unknown; title?: string }[] };
 }
 
 /** Form schema (`v2/elicitation`); `pattern` is gone in v2. */
