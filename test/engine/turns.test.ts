@@ -132,6 +132,26 @@ describe("sending", () => {
     expect(byKey(t.entries(), "changes:turn1")).toMatchObject({ kind: "changes", files: changes.files });
   });
 
+  it("keeps queued prompts when the agent exits mid-turn, and sends them once a session is bound again", async () => {
+    const t = await harness();
+    await t.reg.send("T", { text: "one" });
+    await settle();
+    t.state("running");
+    expect(await t.reg.send("T", { text: "two" })).toMatchObject({ status: "queued" });
+    // The client reports the turn over as it dies, then the exit.
+    t.state("idle", { error: { message: "The agent process exited" } });
+    t.client.exit();
+    await settle();
+    expect(t.reg.get("T")!.queue.items).toEqual([expect.objectContaining({ text: "two", state: "queued" })]);
+    expect(t.client.prompts).toHaveLength(1);
+
+    const again = new FakeClient();
+    await t.reg.resume("T", again, { agentId: "a", cwd: "/w", mcpServers: [], sessionId: t.sessionId, replay: false });
+    await settle();
+    expect(again.prompts).toHaveLength(1);
+    expect(t.reg.get("T")!.queue.items).toEqual([]);
+  });
+
   it("reuses the idempotency key on retry, and never resends a lost prompt by itself", async () => {
     const client = new FakeClient();
     client.autoInsert = undefined;

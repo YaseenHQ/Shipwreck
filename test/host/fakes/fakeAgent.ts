@@ -104,6 +104,11 @@ export class FakeAgent {
     this.write({ jsonrpc: "2.0", method: "session/update", params: { sessionId, update } });
   }
 
+  /** A notification to the client. */
+  notify(method: string, params: Params): void {
+    this.write({ jsonrpc: "2.0", method, params });
+  }
+
   /** Stream an agent reply in chunks. */
   say(sessionId: string, ...chunks: string[]): void {
     for (const text of chunks) {

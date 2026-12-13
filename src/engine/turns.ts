@@ -217,9 +217,9 @@ export class TurnRunner {
     return true;
   }
 
-  /** Send the next queued prompt if the session is idle. */
+  /** Send the next queued prompt if the session is idle. With no session attached (the agent died) it waits for the next bind. */
   drain(): void {
-    if (this.busy) return;
+    if (this.busy || !this.d.target()) return;
     const item = this.d.queue.next();
     if (item) void this.start(item, undefined, item.itemId);
   }

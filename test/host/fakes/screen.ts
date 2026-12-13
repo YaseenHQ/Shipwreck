@@ -41,6 +41,8 @@ export interface Screen {
   fullStates: number;
   /** The thread the view is bound to, as the last init or reset said. */
   boundThreadId?: string;
+  /** The bound thread's local prompt queue. */
+  queue: { text: string; state: string }[];
 }
 
 export const emptyScreen = (): Screen => ({
@@ -52,6 +54,7 @@ export const emptyScreen = (): Screen => ({
   authMethods: [],
   acks: {},
   fullStates: 0,
+  queue: [],
 });
 
 const textOf = (parts: readonly Part[]): string =>
@@ -144,6 +147,9 @@ export class ViewModel {
         s.activeThreadId = t.activeThreadId;
         break;
       }
+      case "queue":
+        s.queue = (v as HostState["queue"]).map((q) => ({ text: q.text, state: q.state }));
+        break;
       case "session": {
         const x = v as HostState["session"];
         s.session = x ? { sessionId: x.sessionId, agentId: x.agentId, busy: x.state === "running" || x.state === "requires_action" } : null;

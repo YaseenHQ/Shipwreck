@@ -212,7 +212,7 @@ export class Workbench implements Disposable {
       this.d.ui.toast("error", `Could not start agent: ${text}`);
       return false;
     }
-    if (this.conns.get(agentId).client !== client) this.subs.push(this.conns.watchExit(agentId, client));
+    if (this.conns.get(agentId).client !== client) this.subs.push(this.conns.watch(agentId, client));
     if (this.superseded(signal, threadId)) return false;
     if (client.caps.authStatus && client.authStatus) {
       const st = await client.authStatus().catch(() => undefined);
@@ -331,6 +331,8 @@ export class Workbench implements Disposable {
       this.d.ui.toast("info", methodId ? `Unknown sign-in method "${methodId}".` : "This agent does not advertise sign-in methods.");
       return;
     }
+    // A sign-in can wait on the user (a browser or terminal flow): idle shutdown must not stop the agent meanwhile.
+    const hold = this.d.agents.retain(agentId, "auth");
     try {
       if (method.type === "terminal") {
         if (!(await this.d.agents.terminalLogin(agentId, method.methodId))) throw new Error("Sign-in did not complete.");
@@ -341,11 +343,16 @@ export class Workbench implements Disposable {
       this.conns.set(agentId, { status: "auth_required", detail: message(err), client });
       this.d.ui.toast("error", `Authentication failed: ${message(err)}`);
       return;
+    } finally {
+      hold.dispose();
     }
     this.conns.set(agentId, { status: "connecting", client });
     const threadId = (view ? view.threadId : this.d.focused()) ?? this.draft(view);
     const fresh = !!this.pendingAgentId && this.d.registry.get(threadId)?.binding?.agentId !== agentId;
-    await this.attach(threadId, agentId, undefined, { fresh });
+    // A thread still bound to this client (signed out, then in again) attaches without a new session.
+    if ((await this.attach(threadId, agentId, undefined, { fresh })) && this.conns.get(agentId).status === "connecting") {
+      this.conns.set(agentId, { status: "connected", client });
+    }
   }
 
   /** Sign out of the active agent (only when it advertises logout). */
@@ -356,7 +363,12 @@ export class Workbench implements Disposable {
       this.d.ui.toast("info", "The agent does not offer signing out.");
       return;
     }
-    await client.logout();
+    try {
+      await client.logout();
+    } catch (err) {
+      this.d.ui.toast("error", `Could not sign out: ${message(err)}`);
+      return;
+    }
     this.conns.set(agentId, { status: "auth_required", detail: "Signed out.", client });
   }
 

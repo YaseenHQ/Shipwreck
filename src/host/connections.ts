@@ -40,14 +40,31 @@ export class Connections {
     });
   }
 
-  /** The agent is disconnected once `client` exits, unless a newer client replaced it. */
-  watchExit(agentId: string, client: AgentClient): Disposable {
-    const sub = client.onExit(() => {
-      sub.dispose();
-      if (this.conns.get(agentId)?.client !== client) return;
+  /**
+   * Follow `client` while it is the agent's current client: disconnected
+   * once it exits; asking for sign-in when it reports being signed out
+   * (`auth/status_update`), connected again when it reports being signed in.
+   */
+  watch(agentId: string, client: AgentClient): Disposable {
+    const current = () => this.conns.get(agentId)?.client === client;
+    const auth = client.onAuthStatus((st) => {
+      if (!current()) return;
+      const status = this.get(agentId).status;
+      if (st.state === "unauthenticated" && status !== "auth_required") this.set(agentId, { status: "auth_required", detail: "Signed out.", client });
+      else if (st.state === "authenticated" && status === "auth_required") this.set(agentId, { status: "connected", client });
+    });
+    const exit = client.onExit(() => {
+      exit.dispose();
+      auth.dispose();
+      if (!current()) return;
       this.conns.set(agentId, { status: "disconnected" });
       if (agentId === this.active()) this.publish();
     });
-    return sub;
+    return {
+      dispose: () => {
+        exit.dispose();
+        auth.dispose();
+      },
+    };
   }
 }
