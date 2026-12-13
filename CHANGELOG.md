@@ -16,6 +16,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 **Several chats at once**
 
 - **New Chat in Editor Tab** opens a chat in its own editor tab. Each tab runs its own turn, so two agents can work side by side.
+- Chats you can't see no longer get the whole thread list again after every message; they catch up once when shown, and the agent catalog is read when the chat first opens rather than at startup.
 - The threads list (the history button) marks each chat that is working, needs your input, or finished while you were away, and puts the ones waiting for you first. Each row can open the chat in an editor tab, pin, rename, archive, or delete it. The Shipwreck icon shows how many chats need your input.
 - A stopped turn says so in the chat, and an agent that reuses a message id in a later turn no longer adds its reply to an earlier one.
 - A notification tells you when a chat you can't see needs input or has finished (`shipwreck.notifications`).

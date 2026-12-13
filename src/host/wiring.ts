@@ -270,11 +270,15 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
   subs.push(wb);
 
   /* ---- global slices ---- */
+  // Only views read these slices. Until the first webview exists the catalog (registry
+  // cache, platform probe, installed records) is not built; `webviewCreated` publishes them.
   const publishAgents = () => {
+    if (!toWebview) return;
     controller.state.update("agents", { list: agents.descriptors() });
     publishModels();
   };
   const publishModels = () => {
+    if (!toWebview) return;
     const installed = agents.descriptors().filter((a) => a.installed);
     const list = registry.models.list(installed.map((a) => ({ agentId: a.id, version: a.version })));
     controller.state.set("models", list.map((m) => ({ ...m, preferredValue: wb.preferredModel(m.agentId) ?? m.preferredValue })));

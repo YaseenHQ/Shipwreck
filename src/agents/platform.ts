@@ -9,12 +9,13 @@
  *
  * Preference: native binary, npx, uvx, emulated binary.
  */
+import * as fs from "node:fs";
 import type { RegistryAgent, RegistryBinaryTarget, RegistryPackageDist } from "./registryDoc";
 
 export interface HostInfo {
   os?: "windows" | "darwin" | "linux";
   arch?: "x86_64" | "aarch64";
-  /** Linux with musl libc (no `glibcVersionRuntime` in the process report). */
+  /** Linux with musl libc (see `linuxGlibc`). */
   musl: boolean;
   /** Node's `platform-arch`, for messages about unsupported hosts. */
   raw: string;
@@ -24,10 +25,34 @@ let cachedHost: HostInfo | undefined;
 
 /** This process's host, computed once. */
 export function currentHost(): HostInfo {
-  return (cachedHost ??= detectHost(process.platform, process.arch, () => {
-    const header = (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header;
-    return header?.glibcVersionRuntime;
-  }));
+  return (cachedHost ??= detectHost(process.platform, process.arch, () => linuxGlibc(readLdd, reportGlibc)));
+}
+
+/**
+ * A truthy glibc marker on glibc Linux, undefined on musl. `ldd` answers in
+ * well under a millisecond: on glibc it is a script naming the GNU C
+ * Library, on musl it is (or runs) the musl loader. Only when it says
+ * neither does the process report decide; building that report walks every
+ * handle and shared library, which costs milliseconds on the activation path.
+ */
+export function linuxGlibc(ldd: () => string | undefined, report: () => string | undefined): string | undefined {
+  const text = ldd();
+  if (text?.includes("musl")) return undefined;
+  if (text && /GNU C Library|GLIBC|glibc/.test(text)) return "ldd";
+  return report();
+}
+
+function readLdd(): string | undefined {
+  try {
+    return fs.readFileSync("/usr/bin/ldd", "latin1");
+  } catch {
+    return undefined;
+  }
+}
+
+function reportGlibc(): string | undefined {
+  const header = (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header;
+  return header?.glibcVersionRuntime;
 }
 
 export function detectHost(platform: string, arch: string, glibcVersion: () => string | undefined): HostInfo {
