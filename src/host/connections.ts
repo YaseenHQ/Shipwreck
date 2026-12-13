@@ -7,8 +7,10 @@ import type { AgentClient, Disposable } from "../protocol";
 import type { HostStateStore } from "./hostState";
 import type { ConnState } from "./workbenchDeps";
 
-export class Connections {
+export class Connections implements Disposable {
   private readonly conns = new Map<string, ConnState>();
+  /** Exit listeners of live clients; each leaves when its client exits, so restarts do not pile up. */
+  private readonly exits = new Map<AgentClient, Disposable>();
 
   constructor(
     private readonly state: HostStateStore,
@@ -41,13 +43,25 @@ export class Connections {
   }
 
   /** The agent is disconnected once `client` exits, unless a newer client replaced it. */
-  watchExit(agentId: string, client: AgentClient): Disposable {
+  watchExit(agentId: string, client: AgentClient): void {
+    if (this.exits.has(client)) return;
     const sub = client.onExit(() => {
       sub.dispose();
+      this.exits.delete(client);
       if (this.conns.get(agentId)?.client !== client) return;
       this.conns.set(agentId, { status: "disconnected" });
       if (agentId === this.active()) this.publish();
     });
-    return sub;
+    this.exits.set(client, sub);
+  }
+
+  /** Clients whose exit is still watched. */
+  get watching(): number {
+    return this.exits.size;
+  }
+
+  dispose(): void {
+    for (const s of this.exits.values()) s.dispose();
+    this.exits.clear();
   }
 }

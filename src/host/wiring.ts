@@ -306,6 +306,10 @@ export async function createHost(context: vscode.ExtensionContext): Promise<Host
       toWebview = (u) => webview.asWebviewUri(u).toString();
       agents.customAgentsChanged(); // rebuild descriptors with icon URIs
     },
+    viewClosed: (viewId, threadId) => {
+      const shown = !!threadId && (controller.focusedThread === threadId || controller.hub.list().some((v) => v.threadId === threadId));
+      wb.viewClosed(viewId, shown ? undefined : threadId);
+    },
     visibilityChanged: () => {
       const any = controller.hub.anyVisible();
       editor.setActive(any);

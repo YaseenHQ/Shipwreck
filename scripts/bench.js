@@ -3,7 +3,7 @@
  * Shipwreck bench: measures the real modules (bundled with esbuild) and
  * prints one JSON document.
  *
- *   npm run bench                         markdown, store, engine, threads, agents, IDE, host, bundles, ACP
+ *   npm run bench                         markdown, store, engine, threads, agents, IDE, host, heap, bundles, ACP
  *   npm run bench -- --repo               also change tracking on a 50k-file repo (slow)
  *   npm run bench -- --repo-files 5000    smaller repo for a quick look
  *   npm run bench -- --repo-dir <path>    change tracking on an existing Git checkout
@@ -423,6 +423,20 @@ function benchAgents() {
   return load().benchAgentLaunch({ root });
 }
 
+/* ---------- long-session heap (the extension host under vitest; the workload lives in test/host/memory.test.ts) ---------- */
+
+function benchLongSessionHeap() {
+  const file = path.join(tmp, "heap.json");
+  const vitest = path.join(root, "node_modules", "vitest", "vitest.mjs");
+  const r = cp.spawnSync(process.execPath, [vitest, "run", "test/host/memory.test.ts"], {
+    cwd: root,
+    env: { ...process.env, SHIPWRECK_MEM_BENCH: file },
+    encoding: "utf8",
+  });
+  if (!fs.existsSync(file)) return { error: (r.stderr || r.stdout || "no result").slice(-2000) };
+  return { growthAfterWarmRoundMiB: JSON.parse(fs.readFileSync(file, "utf8")), note: "heap left after each further round; chats keep their transcripts in memory" };
+}
+
 /* ---------- main ---------- */
 
 function stage(name, fn) {
@@ -452,6 +466,7 @@ function stage(name, fn) {
       : { skipped: "pass --repo (50k files), --repo-files N or --repo-dir PATH" },
     ideMcp: await stage("ide", benchIde),
     host: await stage("host", benchHost),
+    longSessionHeap: stage("long-session heap", benchLongSessionHeap),
     bundles: await stage("bundles", benchBundles),
     acpLaunch: await stage("acp", () => require("./bench-acp").benchAcpLaunch({ bundle, root, median, round })),
   };
