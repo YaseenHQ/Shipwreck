@@ -17,6 +17,11 @@ export function pathKey(p: string): string {
   return caseInsensitive ? n.toLowerCase() : n;
 }
 
+/** {@link pathKey} of a path `path.join` built, which is normalized already (saves a pass per file in a scan). */
+export function joinedKey(joined: string): string {
+  return caseInsensitive ? joined.toLowerCase() : joined;
+}
+
 /** Whether `child` is `parent` or inside it (both absolute). */
 export function isInside(parent: string, child: string): boolean {
   const rel = path.relative(pathKey(parent), pathKey(child));

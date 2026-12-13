@@ -24,14 +24,18 @@ export const DIRTY_LIMIT = 5_000;
 export class DirtySet {
   private paths = new Set<string>();
   private overflowed = false;
+  /** When the last path or overflow was reported (ms), so a rescan can wait for a burst to end. */
+  lastChangeAt = 0;
 
   add(absPath: string): void {
+    this.lastChangeAt = Date.now();
     if (this.overflowed) return;
     this.paths.add(absPath);
     if (this.paths.size > DIRTY_LIMIT) this.overflow();
   }
 
   overflow(): void {
+    this.lastChangeAt = Date.now();
     this.overflowed = true;
     this.paths.clear();
   }

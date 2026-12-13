@@ -30,6 +30,8 @@ export interface FileRecord {
   state: NonNullable<ChangedFile["state"]>;
   /** The user also edited this file in the editor during the turn. */
   editorEdited?: boolean;
+  /** Another session also named this file while the turn ran; Undo refuses it rather than undo that session's edits. */
+  concurrent?: boolean;
 }
 
 export interface TurnRecord {

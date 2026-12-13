@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { blobId, GitRunner, LooseObjects } from "../../src/edits/gitHelpers";
 import { RootStore } from "../../src/edits/rootStore";
 import { findGit, git, makeRepo, tempDir, write } from "./repo";
@@ -55,6 +55,30 @@ describe("first scan", () => {
       "crlf.txt": blobId(Buffer.from(crlf)),
     });
     expect(store.lastScanHashed).toBe(3);
+  });
+
+  it("reads a file written after git vouched for it, even at the same size", async () => {
+    const repo = makeRepo({ "a.ts": "a1\n", "b.ts": "b1\n" });
+    const old = new Date(Date.now() - 60_000);
+    for (const rel of ["a.ts", "b.ts"]) fs.utimesSync(path.join(repo, rel), old, old);
+    git(repo, "update-index", "--refresh");
+    // The write lands between git's listing and the scan's own stat, as an agent's write during a rescan can.
+    const proto = RootStore.prototype as unknown as { blobSizes(ids: Set<string>): Promise<Map<string, number>> };
+    const real = proto.blobSizes;
+    vi.spyOn(proto, "blobSizes").mockImplementation(function (this: unknown, ids) {
+      write(repo, "a.ts", "a2\n");
+      return real.call(this, ids);
+    });
+    const store = new RootStore(repo, tempDir("store"), new GitRunner(findGit));
+    try {
+      await store.open();
+    } finally {
+      store.dispose();
+      vi.restoreAllMocks();
+    }
+    const ids = Object.fromEntries([...store.baseline.values()].map((s) => [path.basename(s.abs), s.id]));
+    expect(ids).toEqual({ "a.ts": blobId(Buffer.from("a2\n")), "b.ts": blobId(Buffer.from("b1\n")) });
+    expect(store.lastScanHashed).toBe(1);
   });
 });
 
