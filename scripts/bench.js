@@ -3,7 +3,8 @@
  * Shipwreck bench: measures the real modules (bundled with esbuild) and
  * prints one JSON document.
  *
- *   npm run bench                         markdown, store, engine, threads, agents, IDE, host, bundles, ACP
+ *   npm run bench                         markdown, store, engine, threads, agents, IDE, host, bundles, ACP,
+ *                                         webview startup in headless Chromium (scripts/bench-webview.js)
  *   npm run bench -- --repo               also change tracking on a 50k-file repo (slow)
  *   npm run bench -- --repo-files 5000    smaller repo for a quick look
  *   npm run bench -- --repo-dir <path>    change tracking on an existing Git checkout
@@ -454,6 +455,9 @@ function stage(name, fn) {
     host: await stage("host", benchHost),
     bundles: await stage("bundles", benchBundles),
     acpLaunch: await stage("acp", () => require("./bench-acp").benchAcpLaunch({ bundle, root, median, round })),
+    webviewStartup: await stage("webview startup", () =>
+      require("./bench-webview").benchWebviewStartup().catch((e) => ({ skipped: `headless Chromium unavailable: ${e.message.split("\n")[0]}` })),
+    ),
   };
   const json = JSON.stringify(result, null, 2);
   console.log(json);

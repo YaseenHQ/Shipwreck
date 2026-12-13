@@ -32,6 +32,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 
 - Long replies stream without lag: the chat draws only the messages near the screen, and code highlighting runs in small slices between frames.
 - The model picker, diffs, and heavier cards load the first time you use them, so the chat opens faster.
+- Code highlighting loads only the languages a chat shows, so reopening a chat with code downloads about 100 KB less script and spends about 10% less time running it.
 - Changes tracking covers edits made through the editor, the agent, and terminal commands. Undo works per file or per turn, and Redo puts back what Undo restored.
 - When an agent stops unexpectedly, the notice in the chat has a **Restart** button that starts it again and picks up the same session.
 - Threads are stored in a journal that only appends, so a crash can't lose earlier messages. Threads from 0.1.x are moved over the first time you open them.

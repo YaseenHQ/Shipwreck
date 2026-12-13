@@ -4,18 +4,52 @@
  * Markdown leaves closed code blocks as escaped text marked with
  * `data-hl="<lang>"`. Mounted blocks queue them here; the queue runs in idle
  * time in slices of at most 8 ms, so streaming and typing never wait for it.
- * highlight.js is loaded on first use (a split chunk once the webview bundle
- * is built with splitting) and its output is cached, so a block that scrolls
- * back into view is highlighted at once.
+ * The highlight.js core and each language are loaded on first use (split
+ * chunks; see hlLanguages.ts), so a chat with TypeScript blocks loads the
+ * TypeScript grammar and not the other thirty-odd. Output is cached, so a
+ * block that scrolls back into view is highlighted at once.
  */
 
-type Hljs = typeof import("highlight.js").default;
+import type { HLJSApi } from "highlight.js";
+import { LANGUAGES, languageOf, withNeeds } from "./hlLanguages";
 
-let hljs: Hljs | undefined;
-let loading: Promise<Hljs> | undefined;
+let hljs: HLJSApi | undefined;
+let loading: Promise<HLJSApi> | undefined;
 
-function load(): Promise<Hljs> {
-  return (loading ??= import("highlight.js/lib/common").then((m) => (hljs = m.default)));
+function load(): Promise<HLJSApi> {
+  return (loading ??= import("highlight.js/lib/core").then((m) => (hljs = m.default)));
+}
+
+/* Per grammar: settled once it is registered (or failed to load). */
+const grammars = new Map<string, Promise<void>>();
+const registered = new Set<string>();
+
+function loadGrammar(name: string): Promise<void> {
+  let p = grammars.get(name);
+  if (!p) {
+    p = Promise.all([load(), LANGUAGES[name].load()])
+      .then(([h, m]) => h.registerLanguage(name, m.default))
+      .catch(() => undefined)
+      .then(() => void registered.add(name));
+    grammars.set(name, p);
+  }
+  return p;
+}
+
+/** Whether `tag`'s grammar (with the ones it embeds) is registered, or there is none to load. */
+function settled(tag: string): boolean {
+  const name = languageOf(tag);
+  return !name || withNeeds(name).every((n) => registered.has(n));
+}
+
+/** Loads the core and the grammars `tags` name (and embed). Never rejects. */
+function prepare(tags: Iterable<string>): Promise<unknown> {
+  const names = new Set<string>();
+  for (const t of tags) {
+    const name = languageOf(t);
+    if (name) for (const n of withNeeds(name)) names.add(n);
+  }
+  return Promise.all([load().catch(() => undefined), ...[...names].map(loadGrammar)]);
 }
 
 /* Highlighted HTML by language + code, bounded by characters. */
@@ -63,11 +97,17 @@ function run(deadline: IdleDeadline): void {
   const h = hljs;
   if (!h) return;
   const started = performance.now();
+  const waiting: HTMLElement[] = [];
   while (queue.length) {
     if (performance.now() - started > SLICE_MS || deadline.timeRemaining() <= 0) break;
     const el = queue.shift()!;
     // Gone from the page (scrolled out of the window, or replaced).
     if (!el.isConnected || !el.dataset.hl) continue;
+    // Queued after its grammar's load was started: wait for it.
+    if (!settled(el.dataset.hl)) {
+      waiting.push(el);
+      continue;
+    }
     const key = keyOf(el);
     if (!key) {
       el.removeAttribute("data-hl");
@@ -94,14 +134,16 @@ function run(deadline: IdleDeadline): void {
     remember(key, html);
     apply(el, html);
   }
+  queue.unshift(...waiting);
   if (queue.length) schedule();
 }
 
 function schedule(): void {
   if (scheduled) return;
   scheduled = true;
-  if (hljs) idle(run);
-  else void load().then(() => idle(run));
+  const tags = queue.map((el) => el.dataset.hl ?? "");
+  if (hljs && tags.every(settled)) idle(run);
+  else void prepare(tags).then(() => idle(run));
 }
 
 /**
@@ -122,8 +164,8 @@ export function highlightWithin(root: HTMLElement): void {
 
 /** Resolves once the queue is empty (tests). */
 export async function highlightIdle(): Promise<void> {
-  await load();
   while (queue.length || scheduled) {
+    await prepare(queue.map((el) => el.dataset.hl ?? ""));
     run({ timeRemaining: () => SLICE_MS });
     await Promise.resolve();
   }

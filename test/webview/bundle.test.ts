@@ -30,5 +30,14 @@ describe("webview bundle", () => {
     expect(lazyInputs.some((i) => i.includes("highlight.js"))).toBe(true);
     expect(lazyInputs).toEqual(expect.arrayContaining(["webview/components/Catalog.tsx", "webview/components/Threads.tsx"]));
     expect(Object.keys(entry.inputs).some((i) => i.includes("@phosphor-icons"))).toBe(false);
+
+    // highlight.js: the core and each grammar are separate chunks, so a chat loads only the languages it shows.
+    const hl = Object.values(r.metafile.outputs).filter((o) => Object.keys(o.inputs).some((i) => i.includes("highlight.js")));
+    const core = hl.find((o) => Object.keys(o.inputs).some((i) => i.endsWith("highlight.js/es/core.js")))!;
+    expect(core).toBeDefined();
+    expect(core.bytes).toBeLessThanOrEqual(40 * 1024);
+    expect(Object.keys(core.inputs).some((i) => i.includes("/languages/"))).toBe(false);
+    for (const o of hl) expect(Object.keys(o.inputs).filter((i) => i.includes("/languages/")).length).toBeLessThanOrEqual(1);
+    expect(hl.length).toBeGreaterThan(30);
   }, 60_000);
 });
