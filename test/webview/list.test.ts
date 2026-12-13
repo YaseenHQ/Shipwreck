@@ -136,6 +136,22 @@ describe("message list", () => {
     for (const el of bottom) expect(observers.some((o) => o.els.has(el))).toBe(false);
   });
 
+  it("does not render the list again when a mounted row grows and the window stays", async () => {
+    const { host, commits } = await mount(2000);
+    fire(100);
+    fire(100);
+    const before = commits();
+    const last = host.querySelector(".row-wrap:last-child")!;
+    // Only the newest row grows, as it does while a reply streams.
+    for (const o of observers) {
+      if (!o.els.has(last)) continue;
+      const records = [{ target: last, borderBoxSize: [{ blockSize: 130, inlineSize: 300 }] }];
+      React.act(() => o.cb(records as unknown as ResizeObserverEntry[], o as unknown as ResizeObserver));
+    }
+    expect(commits()).toBe(before);
+    expect(host.querySelector(".row-wrap:last-child")?.getAttribute("data-key")).toBe("k1999");
+  });
+
   it("streams 1,000 chunks into a 2,000-entry thread with at most one commit per frame", async () => {
     const { store, commits } = await mount(2000);
     const before = commits();

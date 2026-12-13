@@ -3,6 +3,7 @@ import type { NoticeAction, Part } from "../../src/protocol/domain";
 import type { ViewEntry } from "../model";
 import { peekEntry, peekKeys, post, useEntry, useStore } from "../store";
 import { PartsView } from "./Parts";
+import { fullDateTime, shortTime } from "../format";
 import { ToolCallCard } from "./ToolCall";
 import { ElicitationCard, PermissionCard, PlanCard, SubagentCard } from "./Cards";
 import { ChangesCard } from "./Changes";
@@ -80,8 +81,8 @@ function MsgActions({ getText, ts, className }: { getText: () => string; ts: num
       >
         {done ? <IconCheck size={12} className="ok" /> : <IconCopy size={12} />}
       </button>
-      <time className="msg-time" dateTime={at.toISOString()} title={at.toLocaleString()}>
-        {at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}
+      <time className="msg-time" dateTime={at.toISOString()} title={fullDateTime(at)}>
+        {shortTime(at)}
       </time>
     </div>
   );

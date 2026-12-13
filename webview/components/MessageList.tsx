@@ -23,8 +23,11 @@ function endsTurn(keys: readonly string[], i: number): boolean {
   return true;
 }
 
-/** A mounted row, measured while it is mounted: it stops being observed when it scrolls out of the window. */
-function RowWrap({ observer, ...row }: { observer: ResizeObserver | null } & React.ComponentProps<typeof Row>): React.JSX.Element {
+/**
+ * A mounted row, measured while it is mounted: it stops being observed when it scrolls out of the window.
+ * Memoized: when the window moves, rows that stay mounted do not render again.
+ */
+const RowWrap = memo(function RowWrap({ observer, ...row }: { observer: ResizeObserver | null } & React.ComponentProps<typeof Row>): React.JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = ref.current;
@@ -37,7 +40,7 @@ function RowWrap({ observer, ...row }: { observer: ResizeObserver | null } & Rea
       <Row {...row} />
     </div>
   );
-}
+});
 
 /**
  * The transcript, windowed: only rows near the viewport are mounted, with
@@ -59,8 +62,9 @@ export const MessageList = memo(function MessageList({
   const content = useRef<HTMLDivElement>(null);
   const heights = useRef(new Map<string, number>());
   const stick = useRef(true);
-  const [measured, setMeasured] = useState(0);
   const [win, setWin] = useState<RowWindow>({ start: 0, end: 0, top: 0, bottom: 0, total: 0 });
+  // The window last set; compared outside React so an unchanged window schedules no render at all.
+  const lastWin = useRef(win);
   const [showJump, setShowJump] = useState(false);
   const firstKey = useRef<string | undefined>(undefined);
 
@@ -77,7 +81,10 @@ export const MessageList = memo(function MessageList({
       stick: stick.current,
       minTail: 12,
     });
-    setWin((w) => (w.start === next.start && w.end === next.end && w.top === next.top && w.bottom === next.bottom ? w : next));
+    const w = lastWin.current;
+    if (w.start === next.start && w.end === next.end && w.top === next.top && w.bottom === next.bottom) return;
+    lastWin.current = next;
+    setWin(next);
   }, [keys]);
 
   // New thread: forget measurements and start at the bottom.
@@ -101,14 +108,17 @@ export const MessageList = memo(function MessageList({
     if (at > 0) el.scrollTop += offsetsOf(at, (i) => heights.current.get(keys[i]))[at];
   }, [keys]);
 
-  useLayoutEffect(recompute, [recompute, measured]);
+  useLayoutEffect(recompute, [recompute]);
+  // The observer outlives renders; it recomputes with the latest keys.
+  const recomputeRef = useRef(recompute);
+  useLayoutEffect(() => {
+    recomputeRef.current = recompute;
+  }, [recompute]);
 
   /*
    * Measure mounted rows; follow the bottom when stuck. One callback per frame at most.
    * Made on first render, so it exists before the first rows' layout effects observe them.
    */
-  // The refs are read in the observer's callback, never during render.
-  // eslint-disable-next-line react-hooks/refs
   const [observer] = useState(() => {
     if (typeof ResizeObserver !== "function") return null;
     return new ResizeObserver((records) => {
@@ -125,7 +135,8 @@ export const MessageList = memo(function MessageList({
       }
       const sc = scroller.current;
       if (sc && stick.current) sc.scrollTop = sc.scrollHeight;
-      if (changed) setMeasured((n) => n + 1);
+      // Re-renders the list only when the window moved; a row that grows renders nothing else.
+      if (changed) recomputeRef.current();
     });
   });
   useEffect(() => () => observer?.disconnect(), [observer]);
