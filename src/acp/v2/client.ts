@@ -14,6 +14,7 @@ import type {
   DomainEvent,
   ElicitationAsk,
   McpServerSpec,
+  PermissionAnswer,
   PermissionAsk,
   PermissionSubject,
   SessionSetup,
@@ -32,6 +33,7 @@ import {
   permissionOptionsIn,
   SESSION_NOT_FOUND,
 } from "../convert";
+import { ReportedTools, subjectTool } from "../askTools";
 import { toolPatchIn, V2Events } from "./events";
 
 type Obj = Record<string, unknown>;
@@ -56,6 +58,7 @@ export class V2Client extends BaseClient implements AgentClient {
 
   private conn!: v2.ClientConnection;
   private readonly mapper = new V2Events();
+  private readonly reported = new ReportedTools();
   private readonly prefix = `c${++clients}-`;
   private asks = 0;
   private readonly states = new Map<string, SessionState>();
@@ -180,6 +183,7 @@ export class V2Client extends BaseClient implements AgentClient {
 
   private onUpdate(sessionId: string, update: unknown): void {
     for (const e of this.mapper.map(sessionId, update)) {
+      this.reported.note(e);
       this.track(e);
       this.emit(e);
     }
@@ -216,34 +220,43 @@ export class V2Client extends BaseClient implements AgentClient {
   private async onPermission(p: v2.RequestPermissionRequest, wire: AbortSignal): Promise<v2.RequestPermissionResponse> {
     const cancelled: v2.RequestPermissionResponse = { outcome: { outcome: "cancelled" } };
     const { signal, done } = this.askSignal(p.sessionId, wire);
+    let close: ((answer: PermissionAnswer) => void) | undefined;
     try {
-      const subject = this.subjectIn(p.sessionId, p.subject);
+      const subject = this.subjectIn(p.subject);
+      const options = permissionOptionsIn(p.options);
+      if (subject?.type === "tool_call") {
+        const tool = subjectTool(this.reported, p.sessionId, subject.toolCallId, subject.patch);
+        if (tool.open) this.emit(tool.open);
+        close = (answer) => {
+          const e = tool.close(answer, options);
+          if (e) this.emit(e);
+        };
+      }
       const ask: PermissionAsk = {
         sessionId: p.sessionId,
         requestId: `${this.prefix}perm-${++this.asks}`,
         title: p.title,
         description: p.description ?? null,
-        options: permissionOptionsIn(p.options),
+        options,
         ...(subject ? { subject } : {}),
       };
       const answer = await this.h.requestPermission(ask, signal);
-      if (signal.aborted || answer.outcome !== "selected") return cancelled;
-      return { outcome: { outcome: "selected", optionId: answer.optionId } };
+      const sent: PermissionAnswer = signal.aborted || answer.outcome !== "selected" ? { outcome: "cancelled" } : answer;
+      close?.(sent);
+      return sent.outcome === "selected" ? { outcome: { outcome: "selected", optionId: sent.optionId } } : cancelled;
     } catch {
+      close?.({ outcome: "cancelled" });
       return cancelled;
     } finally {
       done();
     }
   }
 
-  /** A tool call subject patches the tool before the card shows; the prompt title never retitles it. */
-  private subjectIn(sessionId: string, raw: unknown): PermissionSubject | undefined {
+  /** A tool call subject patches the tool before the card shows (askTools.ts); the prompt title never retitles it. */
+  private subjectIn(raw: unknown): PermissionSubject | undefined {
     if (!isObj(raw)) return undefined;
     if (raw.type === "tool_call" && isObj(raw.toolCall)) {
-      const toolCallId = String(raw.toolCall.toolCallId ?? "");
-      const patch = toolPatchIn(raw.toolCall);
-      this.emit({ t: "tool.upsert", sessionId, toolCallId, patch });
-      return { type: "tool_call", toolCallId, patch };
+      return { type: "tool_call", toolCallId: String(raw.toolCall.toolCallId ?? ""), patch: toolPatchIn(raw.toolCall) };
     }
     if (raw.type === "command") {
       return {
@@ -374,6 +387,7 @@ export class V2Client extends BaseClient implements AgentClient {
   private forget(sessionId: string): void {
     this.abortAsks(sessionId);
     this.mapper.forget(sessionId);
+    this.reported.forget(sessionId);
     this.states.delete(sessionId);
     for (const k of this.cancellable) if (k.startsWith(`${sessionId}\u0000`)) this.cancellable.delete(k);
   }

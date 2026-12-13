@@ -36,6 +36,7 @@ A rewrite of how Shipwreck runs agents and draws the chat. Most of it you feel r
 - When an agent stops unexpectedly, the notice in the chat has a **Restart** button that starts it again and picks up the same session.
 - Threads are stored in a journal that only appends, so a crash can't lose earlier messages. Threads from 0.1.x are moved over the first time you open them.
 - `shipwreck.permissions.allowedCommands` lets agents run commands you trust, such as `npm test`, without asking.
+- Questions and plan approvals an agent asks through a permission request no longer leave a spinning tool card beside them, a plan to approve shows its text over ACP v1 too, and agent forms send the defaults they show and offer multi-select choices as a list.
 - The `vscode` MCP server reaches agents over HTTP or stdio (`shipwreck.ide.mcpTransport`).
 - Tracking file changes in a big folder starts much faster: Shipwreck asks Git which files are unchanged instead of reading every file. On a 50,000-file repository the first start went from 5.5 seconds to 0.5 seconds.
 

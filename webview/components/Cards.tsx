@@ -44,6 +44,13 @@ export function permissionPurpose(toolKind: string | undefined): "plan" | "quest
   return toolKind === "switch_mode" ? "plan" : toolKind === "think" ? "question" : "tool";
 }
 
+/** ACP v1 has no prompt description: a plan to approve travels as the tool input's `plan`. */
+function planInput(subject: EntryOf<"permission">["subject"]): string | undefined {
+  const input = subject?.type === "tool_call" ? subject.patch.rawInput : undefined;
+  const plan = typeof input === "object" && input !== null ? (input as { plan?: unknown }).plan : undefined;
+  return typeof plan === "string" && plan.trim() ? plan : undefined;
+}
+
 const PURPOSE_HEAD = { plan: "Plan ready for review", question: "Question", tool: "Permission required" } as const;
 
 export const PermissionCard = memo(function PermissionCard({ entry }: { entry: EntryOf<"permission"> }): React.JSX.Element {
@@ -98,7 +105,12 @@ export const PermissionCard = memo(function PermissionCard({ entry }: { entry: E
   };
 
   const allow = purpose === "tool" ? defaultAllow(entry.options) : undefined;
-  const description = entry.description && !(purpose === "question" && entry.description.trim() === entry.title.trim()) ? entry.description : undefined;
+  const description =
+    entry.description && !(purpose === "question" && entry.description.trim() === entry.title.trim())
+      ? entry.description
+      : purpose === "plan"
+        ? planInput(subject)
+        : undefined;
   return (
     <div
       ref={ref}
@@ -165,7 +177,7 @@ export const ElicitationCard = memo(function ElicitationCard({ entry }: { entry:
       type: "elicitationResponse",
       entryId: entry.key,
       action,
-      content: action === "accept" && entry.mode === "form" ? values : undefined,
+      content: action === "accept" && entry.mode === "form" ? withDefaults(entry.schema?.properties, values) : undefined,
     });
   };
 
@@ -241,6 +253,18 @@ export const ElicitationCard = memo(function ElicitationCard({ entry }: { entry:
   );
 });
 
+/** What a submitted form carries: every field the user left alone keeps the default it showed. */
+export function withDefaults(
+  properties: Record<string, ElicitationPropertySchema> | undefined,
+  values: Record<string, unknown>,
+): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, prop] of Object.entries(properties ?? {})) {
+    if (prop.default !== undefined && prop.default !== null) out[key] = prop.default;
+  }
+  return { ...out, ...values };
+}
+
 function FormField({
   propKey,
   prop,
@@ -281,9 +305,11 @@ function FormField({
           onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
         />
       );
-    case "array":
-      if (prop.items?.enum?.length) {
-        const selected = Array.isArray(value) ? (value as string[]) : [];
+    case "array": {
+      const titled = prop.items?.anyOf ?? prop.items?.oneOf;
+      const many = prop.items?.enum?.map((v) => ({ const: v, title: undefined })) ?? titled;
+      if (many?.length) {
+        const selected = Array.isArray(value) ? value.map(String) : [];
         return (
           <select
             multiple
@@ -291,9 +317,9 @@ function FormField({
             value={selected}
             onChange={(e) => onChange([...e.target.selectedOptions].map((o) => o.value))}
           >
-            {prop.items.enum.map((v: unknown) => (
-              <option key={String(v)} value={String(v)}>
-                {String(v)}
+            {many.map((c) => (
+              <option key={String(c.const)} value={String(c.const)}>
+                {c.title ?? String(c.const)}
               </option>
             ))}
           </select>
@@ -315,6 +341,7 @@ function FormField({
           }
         />
       );
+    }
     default:
       return (
         <input
